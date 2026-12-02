@@ -1,6 +1,11 @@
 BlueLink 网页端（离线免安装包）
 ================================
 
+注意：正常使用不需要这个包。
+中心服务端（center/server.py）已经在 9443 一个端口同时提供手机页面和本机控制台。
+本包仅用于单独预览页面、或在没有中心进程的机器上部署纯静态 PWA；
+它不包含本机控制台、发文件接口和收件落盘/打开文件夹功能。
+
 一、这是什么
 ------------
 手机 / 平板 / 其他电脑上的网页客户端，通过蓝牙连接「中心电脑」收发文本和文件。
@@ -9,7 +14,14 @@ BlueLink 网页端（离线免安装包）
 二、怎么启动
 ------------
 Windows：双击 start.bat
-UOS / Linux：终端执行  sh start.sh
+Linux：终端执行  sh start.sh
+
+首次使用 HTTPS 前先生成自签证书（需要 openssl；Git Bash 自带）：
+  sh gen_certs.sh
+  # 需要手机访问时，带上本机局域网 IP，让证书 SAN 匹配：
+  BLUELINK_IPS="192.168.1.14" sh gen_certs.sh
+
+没有 openssl 时，Windows 可先用 PowerShell 的 HTTP 预览（仅本机，手机蓝牙不可用）。
 
 启动脚本会自动选择可用运行时（降级链）：
   1) Python 3  → HTTPS，功能完整，手机可用（推荐）
@@ -27,7 +39,7 @@ UOS / Linux：终端执行  sh start.sh
 ------------
 默认 8443。被占用时：
   Windows:      start.bat 9443
-  UOS / Linux:  sh start.sh 9443
+  Linux:  sh start.sh 9443
 
 四、离线使用（PWA）
 ------------
@@ -37,7 +49,7 @@ UOS / Linux：终端执行  sh start.sh
 五、运行时说明
 ------------
 - Windows：安装 Python 3 时勾选 Add Python to PATH；或安装 Node.js（任一即可）。
-- UOS / Linux：一般自带 python3；没有则 sudo apt install python3。
+- Linux：一般自带 python3；没有则 sudo apt install python3。
 - 完全没有 Python/Node 时，Windows 会退到 PowerShell HTTP 模式，只能本机打开
   http://localhost:8443/ 预览界面，手机无法使用蓝牙功能。
 
@@ -49,5 +61,7 @@ UOS / Linux：终端执行  sh start.sh
 ------------
 - 手机打不开地址：确认手机和电脑同一 Wi-Fi、电脑防火墙放行端口。
 - 点「连接中心」搜不到电脑：确认中心服务端在运行（BLE 正在广播）、手机蓝牙已开。
-- UOS 的 Chrome 若提示不支持蓝牙：在 chrome://flags/#enable-web-bluetooth 开启后重启浏览器。
+- 首次连接失败：页面会自动重试 3 次；仍失败就再点一次「连接中心」。
+- 提示「当前浏览器不支持蓝牙」：Android 请用 Chrome（部分厂商浏览器、Edge 移动版没有 Web Bluetooth）；
+  iPhone/iPad 请用 Bluefy；Linux 的 Chrome 在 chrome://flags/#enable-web-bluetooth 开启后重启。
 - 证书警告：自签证书，选择「高级 → 继续前往」即可。

@@ -1,70 +1,96 @@
 # BlueLink —— 纯蓝牙多端文本/文件同步
 
-Win / UOS / Android 手机 / Android 平板四台设备，只用蓝牙互通文本和文件，不走局域网、不连外网。
+Win / Linux / Android 手机 / Android 平板四台设备，只用蓝牙互通文本和文件，不走局域网、不连外网。
 
 ## 公网地址（PWA）
 
 - GitHub Pages：https://xiaobingzhou.github.io/bluelink/
-- 源码仓库：https://github.com/xiaobingzhou/bluelink ／ https://gitee.com/agent-ai/bluelink
+- 源码仓库：https://github.com/xiaobingzhou/bluelink ／ https://gitee.com/xiaobingzhou/bluelink
 
 手机用任意网络打开该地址即可（首次加载后 PWA 离线可用），数据全程走蓝牙。
 
-## 架构
+## 架构（单端口）
 
 ```
-        中心（Win 或 UOS，同一时刻一台）
-        ├── BLE GATT 服务端：文本 + ≤20MB 文件（网页/PWA）
-        ├── localhost 回环：中心自身发文本（P0 实测单适配器无法自连）
+        中心（Win 或 Linux，同一时刻一台）
+        ├── BLE GATT 服务端：文本 + ≤20MB 文件
+        ├── HTTPS :9443（一个端口）
+        │     ├── 本机来源   → 桌面控制台（发文本/发文件/打开文件夹/复制）
+        │     └── 其他设备   → PWA（手机 / 平板浏览器）
         └── SPP 服务端：>20MB 文件（原生 App）
-              │
-        PWA 客户端 × 3 + Android App（大文件）
 ```
+
+文件流向：
+
+- **手机 → 中心**：BLE 收齐后自动保存到 `center/inbox/`，不清理、不过期；控制台只显示绝对路径并可直接打开文件夹，不再重复“下载”。
+- **中心 → 手机**：本机上传先保存到 `center/outbox/`，设备连上后按 `dev_id` 自动补发未送达文件；不按时间过期，总量上限 200MB，控制台可删除/重发。
+
+BLE 单适配器无法自连，所以本机不走 Web Bluetooth，改走同端口的本机 HTTP 接口；
+数据仍然只经过蓝牙，HTTPS 只用于加载页面和本机操作。
 
 ## 目录
 
 | 路径 | 内容 | 本机验证状态 |
 |---|---|---|
 | `protocol/` | 协议常量（Python/JS）+ `docs/protocol.md` 冻结版 | ✅ |
-| `center/` | Win 中心服务端（GATT + 回环 + blob + SPP）+ 单元测试 | ✅ 已跑通 |
+| `center/` | Win 中心服务端（GATT + HTTPS + blob + outbox + SPP）+ 单元测试 | ✅ 已跑通 |
 | `web/` | PWA 网页客户端（Vite + vite-plugin-pwa） | ✅ 构建通过 |
 | `android_app/` | Android SPP 大文件 App 源码 | ⚠️ 未编译（无 SDK） |
-| `uos_center/` | UOS BlueZ 服务端骨架 | ⚠️ 未实测（无 UOS） |
+| `linux_center/` | Linux BlueZ 服务端骨架 | ⚠️ 未实测（无 Linux） |
 
 ## 已验证（本机 Win）
 
 1. **P0 普通权限 BLE 广播**：`center/p0_verify.py` PASS（无需管理员、不装软件）
-2. **P0 自连不可行**：`center/p0_selfscan.py` 扫描不到自身广播 → 采用 localhost 回环
+2. **P0 自连不可行**：`center/p0_selfscan.py` 扫描不到自身广播 → 采用本机接口
 3. **帧编解码/多端隔离**：`center/test_frame.py` 全过（不同设备 msg_id 都从 0 开始不串）
 4. **blob 分片/校验/续传/上限**：`center/test_blob.py` 全过
-5. **消息分发**：回环 POST → 服务端解析 → 广播，日志确认
-6. **PWA 构建**：`web/npm run build` 生成 sw.js + manifest
-7. **中心服务端**：`center/server.py` 启动，GATT 广播 + 回环 + blob 流程全跑通
+5. **单端口 HTTPS**：本机控制台 `/console`、手机 PWA `/`、PWA 入口 `/app` 同一端口
+6. **本机接口 ACL**：非本机来源与非法 Origin 返回 403；curl 本机请求正常
+7. **本机发文本/文件**：文本入历史并广播；文件先入 `center/outbox/`，无设备也返回 202，连接后自动补发
+8. **收文件落盘**：手机来件自动保存到 `center/inbox/`，控制台显示绝对路径并可打开文件夹，不重复下载
+9. **outbox 持久化**：重启中心后待发送文件仍在；按 `dev_id` 记录送达，重连不重复
+10. **PWA 构建**：`web/npm run build` 生成 sw.js + manifest
 
 ## 如何运行（Win 中心）
 
 ```bash
 cd center
-uv run python server.py
+uv run python server.py            # 默认 9443，自动探测 web/dist 与证书
+uv run python server.py --open     # 启动后自动打开本机控制台
 ```
 
-- BLE 广播启动后，手机 Chrome 打开网页（见下）即可扫描连接
-- **中心查看页**：浏览器打开 `http://127.0.0.1:8766/`，可实时看到收到的文本与文件（只读，最近 50 条）
-- 中心自身发文本：`POST http://127.0.0.1:8766/send`，body 为消息 JSON
-- 大文件（>20MB）：先配对，`uv add pybluez` 后运行 `uv run python spp_server.py`
+启动后：
+
+- **本机控制台**：`https://localhost:9443/console`（也可直接打开 `https://localhost:9443/`）
+- **手机页面**：`https://<本机局域网 IP>:9443/`（控制台顶部会显示并支持一键复制）
+- **本机接口**：`/send`、`/upload`、`/api/messages`、`/api/reveal`、
+  `/api/outbox/delete`、`/api/outbox/redeliver`，仅接受本机来源
+
+参数：
+
+| 参数 | 说明 |
+|---|---|
+| `--port` | 监听端口，默认 9443 |
+| `--static` | PWA 构建产物目录，默认自动探测 `web/dist` / `public/` / 同级 `bluelink_frontend/dist` |
+| `--cert` / `--key` | 指定 HTTPS 证书，默认自动探测 `web/certs` 等 |
+| `--open` | 启动后自动打开本机控制台 |
+
+首次使用注意：
+
+1. **生成自签证书**：`sh packaging/gen_certs.sh`（需要 openssl，Git Bash 自带；证书已 gitignore）。
+   需要手机访问时带上本机局域网 IP：`BLUELINK_IPS="192.168.1.14" sh packaging/gen_certs.sh`。
+2. **先构建网页**：`cd web && npm run build`（`web/dist` 已 gitignore）。未构建时中心仍能启动，但手机页面不可用。
+3. **信任自签证书**：首次打开 `https://` 会提示不安全，选择「高级 → 继续访问」。
+4. **Windows 防火墙**：首次启动会弹窗，请允许「专用网络」，否则手机打不开页面。
+5. **端口被占用**：会提示换端口，例如 `uv run python server.py --port 9444`。
+
+大文件（>20MB）：先配对，`uv add pybluez` 后运行 `uv run python spp_server.py`。
 
 ## 网页客户端
 
-**方式一：离线免安装包（推荐给最终用户）**
+**正常使用**：不用单独启动网页服务，中心进程已经在 9443 同时提供 PWA 和本机控制台。
 
-`../bluelink-frontend-v0.2.zip` —— 解压后双击 `start.bat`（Windows）或 `sh start.sh`（UOS/Linux），
-窗口会打印访问地址（如 `https://192.168.1.14:8443/`），手机 Chrome 打开即可。
-包内含构建产物、自签证书、说明，以及三级降级启动链：
-
-1. **Python 3** → `serve.py` HTTPS（功能完整，手机可用）
-2. **Node.js** → `serve.js` HTTPS（功能完整，手机可用）
-3. **PowerShell**（仅 Windows）→ `serve_http.ps1` HTTP（仅本机预览，手机 Web Bluetooth 不可用）
-
-**方式二：开发模式**
+**开发模式**：
 
 ```bash
 cd web
@@ -72,25 +98,44 @@ npm run dev        # HTTPS 开发服务器 8443（自签证书）
 npm run build      # 产出 dist/，含 PWA
 ```
 
-部署 `dist/` 到 HTTPS 站点后，手机/平板 Chrome 打开即可连接；首次联网后离线可用。
+**独立前端包（可选）**：`../bluelink-frontend-v0.3.0.zip` 仍保留，用于在没有中心时预览页面或单独部署静态站点；
+正常收发不需要它，且它不包含本机控制台与发文件接口。
+
+**浏览器要求**：Android 用 Chrome（推荐），部分厂商浏览器和 Edge 移动版没有 Web Bluetooth；
+iPhone/iPad 需用 Bluefy；Linux Chrome 需先在 `chrome://flags/#enable-web-bluetooth` 开启。
+页面启动时会检测，不支持则直接禁用连接按钮并给出提示。
 
 ## 已修复的关键 bug
 
 - BLE 写回调用 `DataReader(IBuffer)` 导致 `E_NOINTERFACE`，改为 `bytes(request.value)`
 - blob 只转发最后一片，改为逐片转发
-- 中心收到文件不落盘，现保存到 `center/inbox/`（重名自动加序号）
+- 中心收到文件不落盘，现保存到 `center/inbox/`（重名自动加序号），控制台显示绝对路径
+- 收件卡片重复提供「下载」造成“文件还要再下载一次”的误解；已去掉，改为打开文件夹/复制路径
+- 无设备时发文件直接 409 且文件被丢弃；现在先存 `center/outbox/`，设备连上后自动补发
+- 补发复用旧 message id 会被服务端和客户端去重吞掉；现在每次投递生成唯一 id
+- PWA 按文件名找文件卡，同名/重发会串卡；现在按 `blob_id` 索引，并保留手动下载按钮
 - 新增历史同步：中心保留最近 10 条，客户端重连/握手时补发
+- 中心从不主动发心跳，客户端 9 秒收不到下行就误判断线、每 10 秒重连一次；现中心每 3 秒下行 `hb`
+- 未连接时点发送仍画气泡（假成功）；现在发送失败会提示且不写本地气泡
+- 上行写入未 await、异步失败被吞；现在逐帧 await，断链立即报错并中止文件分片
+- 首次连接 Windows BLE 外设常失败一次；`gatt.connect` + 服务发现现在自动重试 3 次
+- 订阅事件可能漏发（中心重启后手机只发心跳、收不到下行）；心跳循环每 3 秒同步一次订阅者
+- Edge/移动浏览器底部工具栏遮住输入框；改用 `100dvh` + `safe-area-inset-bottom`
+- 不支持 Web Bluetooth 的浏览器点连接才抛 TypeError；现在打开页面即提示并禁用连接
 
 ## 真机验证清单（发布门槛）
 
-1. 启动中心：`cd center && uv run python server.py`，日志出现「BLE 广播已启动」
-2. 启动前端：解压 `bluelink-frontend-v0.3.0.zip`，双击 `start.bat`（或 `cmd /c start.bat 9443`），窗口打印访问地址
-3. 手机 Chrome 打开地址 → 信任自签证书 → 「连接中心」选择电脑
-4. 手机发文本 → 中心查看页与 `server.log` 都能看到
-5. 中心反向发：`POST http://127.0.0.1:8766/send` → 手机收到
-6. 手机断开重连 → 收到最近 10 条历史
-7. 手机发 ≤1MB 文件 → 进度走完，`center/inbox/` 出现文件且校验通过
-8. 第二台设备同时在线时，两端各发文本互不串流
+1. 启动中心：`cd center && uv run python server.py`，日志出现 BLE 广播与 `https://localhost:9443/console`
+2. 本机打开 `https://localhost:9443/console`，信任证书；确认显示「BLE 广播中 · 在线 0 台」和手机地址
+3. 手机 Chrome 打开控制台显示的地址 → 信任自签证书 → 「连接中心」选择电脑；控制台变为「在线 1 台」
+4. 手机发文本 / 文件 → 控制台先显示「接收中 x%」，完成后出现文件卡片；卡片显示
+   `center/inbox/` 绝对路径，「打开文件夹」能在资源管理器定位，**不需要再点下载**
+5. 控制台发文本 → 手机收到；控制台发 100KB 文件 → 进度走完，手机 PWA 自动下载且 SHA 通过
+6. 没有设备在线时：发文本提示「已存入历史」；发文件返回 202 并进入「待发送文件」，
+   手机连接后自动收到；重连不重复下载
+7. 手机浏览器打开 `https://<IP>:9443/api/messages` → 403
+8. 手机断开重连 → 收到最近 10 条历史；第二台设备同时在线时互不串流，且待发送文件按设备分别送达
+9. 控制台「重发」「删除」待发送文件生效；重启中心后队列仍在
 
 ## 仍需你/开发者完成的部分
 
@@ -98,10 +143,10 @@ npm run build      # 产出 dist/，含 PWA
 |---|---|
 | 手机实际连接测试 | 本机无 Android 设备；原生蓝牙选择器无法自动化 |
 | Android App 编译 | 本机无 Android SDK |
-| UOS 服务端 D-Bus 层实现 | 本机无 UOS；`uos_center/server_bluez.py` 已给出骨架与 TODO 标记 |
+| Linux 服务端 D-Bus 层实现 | 本机无 Linux；`linux_center/server_bluez.py` 已给出骨架与 TODO 标记 |
 | SPP 实测 | 需适配器支持 RFCOMM 监听（部分 Win 蓝牙不支持） |
 
 ## 文档
 
-- 规格与实施计划：`../蓝牙文本同步-技术规格.md`（v0.4）
+- 技术规格与实施计划：`docs/tech-spec.md`
 - 协议冻结版：`docs/protocol.md`

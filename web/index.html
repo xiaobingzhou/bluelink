@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#0f0f13">
 <title>BlueLink · 蓝牙文本同步</title>
 <style>
@@ -10,7 +10,7 @@
     --text:#e8e8ef; --dim:#9696a6; --primary:#6366f1; --primary2:#818cf8; --success:#10b981; --radius:12px; }
   * { box-sizing:border-box; margin:0; padding:0; }
   body { font-family:-apple-system,"Microsoft YaHei",sans-serif; background:var(--bg); color:var(--text);
-    height:100vh; display:flex; flex-direction:column; overflow:hidden; }
+    height:100vh; height:100dvh; display:flex; flex-direction:column; overflow:hidden; }
   header { padding:14px 20px; background:var(--surface); border-bottom:1px solid var(--border);
     display:flex; align-items:center; gap:12px; flex-shrink:0; }
   .logo { width:34px;height:34px;border-radius:9px;background:linear-gradient(135deg,var(--primary),var(--primary2));
@@ -26,7 +26,7 @@
   .btn:hover { background:var(--border); }
   .btn:disabled { opacity:.45;cursor:not-allowed; }
   .btn.primary { background:linear-gradient(135deg,var(--primary),var(--primary2));border-color:transparent;color:#fff; }
-  .messages { flex:1;overflow-y:auto;padding:18px 20px; }
+  .messages { flex:1;min-height:0;overflow-y:auto;padding:18px 20px; }
   .empty { text-align:center;color:var(--dim);margin-top:32%;line-height:2; }
   .empty .big { font-size:40px;opacity:.5; }
   .msg { display:flex;gap:12px;margin-bottom:16px;animation:fade .28s ease; }
@@ -48,16 +48,21 @@
   .filecard .info { flex:1;min-width:0; }
   .filecard .fn { font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
   .filecard .fs { font-size:10.5px;color:var(--dim);margin-top:2px; }
+  .acts { display:flex;gap:6px;margin-top:8px; }
+  .acts:empty { display:none; }
+  .acts a.btn { text-decoration:none;display:inline-block; }
   .pbar { height:4px;background:var(--surface2);border-radius:2px;overflow:hidden;margin-top:8px; }
   .pfill { height:100%;width:0;background:linear-gradient(90deg,var(--primary),var(--primary2));transition:width .2s; }
-  .input-area { padding:13px 20px 16px;background:var(--surface);border-top:1px solid var(--border);flex-shrink:0; }
+  .input-area { padding:13px 20px calc(16px + env(safe-area-inset-bottom));background:var(--surface);
+    border-top:1px solid var(--border);flex-shrink:0; }
   .row { display:flex;gap:9px;align-items:flex-end; }
   textarea { flex:1;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);
     color:var(--text);padding:10px 12px;font-size:13.5px;font-family:inherit;resize:none;
     min-height:40px;max-height:110px;outline:none;line-height:1.5; }
   textarea:focus { border-color:var(--primary); }
   .hint { font-size:10.5px;color:var(--dim);margin-top:8px;text-align:center; }
-  @media(max-width:600px){ header{padding:11px 14px;} .messages{padding:14px;} .input-area{padding:11px 14px 13px;} }
+  @media(max-width:600px){ header{padding:11px 14px;} .messages{padding:14px;}
+    .input-area{padding:11px 14px calc(13px + env(safe-area-inset-bottom));} }
 </style>
 </head>
 <body>
@@ -96,15 +101,54 @@ import { BleClient } from './src/ble-client.js';
 import { MSG } from './src/protocol.js';
 
 const blobCards = new Map();
+const downloads = new Map(); // blobId -> {url, name, ts}
+
+function rememberDownload(blobId, url, name) {
+  const old = downloads.get(blobId);
+  if (old) URL.revokeObjectURL(old.url);
+  downloads.set(blobId, { url, name, ts: Date.now() });
+  // 只保留最近 3 个，避免手机内存被大文件占满
+  const list = [...downloads.entries()].sort((a, b) => a[1].ts - b[1].ts);
+  while (list.length > 3) {
+    const [id, v] = list.shift();
+    URL.revokeObjectURL(v.url);
+    downloads.delete(id);
+  }
+  setTimeout(() => {
+    const cur = downloads.get(blobId);
+    if (cur && cur.url === url) {
+      URL.revokeObjectURL(url);
+      downloads.delete(blobId);
+    }
+  }, 10 * 60 * 1000);
+}
+
+function showDownload(card, blobId) {
+  const acts = card.querySelector('.acts');
+  const d = downloads.get(blobId);
+  if (!acts || !d) return;
+  acts.innerHTML = '';
+  const a = document.createElement('a');
+  a.className = 'btn';
+  a.textContent = '下载';
+  a.href = d.url;
+  a.download = d.name;
+  acts.appendChild(a);
+}
+
 const client = new BleClient(
   (state) => {
-    document.getElementById('dot').classList.toggle('on', state === 'connected');
+    const connected = state === 'connected';
+    const unsupported = state === 'unsupported';
+    document.getElementById('dot').classList.toggle('on', connected);
     document.getElementById('stxt').textContent = {
-      connected: '已连接', connecting: '连接中…', disconnected: '未连接',
+      connected: '已连接', connecting: '连接中…', disconnected: '未连接', unsupported: '不支持蓝牙',
     }[state] || state;
-    document.getElementById('cbtn').textContent = state === 'connected' ? '断开' : '连接中心';
-    document.getElementById('sendBtn').disabled = state !== 'connected';
-    document.getElementById('fileBtn').disabled = state !== 'connected';
+    const cbtn = document.getElementById('cbtn');
+    cbtn.textContent = connected ? '断开' : (unsupported ? '不支持蓝牙' : '连接中心');
+    cbtn.disabled = state === 'connecting' || unsupported;
+    document.getElementById('sendBtn').disabled = !connected;
+    document.getElementById('fileBtn').disabled = !connected;
   },
   (msg) => {
     if (msg.type === MSG.TEXT) {
@@ -112,6 +156,14 @@ const client = new BleClient(
       addMsg(msg.src === 'center' ? '中心' : msg.src, msg.data.text, false);
     } else if (msg.type === MSG.BLOB_BEGIN) {
       if (msg.data?.kind !== 'file' || seen(msg.id)) return;
+      // 同一 blob 重发时丢掉旧卡和旧 Blob URL，避免进度落到旧卡上
+      const old = blobCards.get(msg.data.blob_id);
+      if (old) {
+        old.remove();
+        blobCards.delete(msg.data.blob_id);
+        const d = downloads.get(msg.data.blob_id);
+        if (d) { URL.revokeObjectURL(d.url); downloads.delete(msg.data.blob_id); }
+      }
       const el = addFileMsg(msg.src === 'center' ? '中心' : msg.src, msg.data.name, msg.data.size, 0);
       blobCards.set(msg.data.blob_id, el);
     } else if (msg.type === 'blob_progress') {
@@ -127,10 +179,13 @@ const client = new BleClient(
   },
   (log) => { document.getElementById('hint').textContent = log; },
   (file) => {
-    // 按文件名找已有卡片（blob_id 未暴露给回调）
-    const cards = [...blobCards.values()];
-    const card = cards.find(c => c.querySelector('.fn')?.textContent === file.name);
+    // 优先按 blob_id 找卡；同名文件不会串卡
+    let card = blobCards.get(file.blobId);
+    if (!card) {
+      card = [...blobCards.values()].find(c => c.querySelector('.fn')?.textContent === file.name);
+    }
     const target = card || addFileMsg('接收', file.name, file.size);
+    if (file.blobId) blobCards.set(file.blobId, target);
     const fs = target.querySelector('.fs');
     if (fs) fs.textContent = fmtSize(file.size) + (file.ok ? ' · 校验通过' : ' · 校验失败');
     const fill = target.querySelector('.pfill');
@@ -138,13 +193,25 @@ const client = new BleClient(
     if (file.ok) {
       const blob = new Blob([file.bytes]);
       const url = URL.createObjectURL(blob);
+      if (file.blobId) {
+        rememberDownload(file.blobId, url, file.name);
+        showDownload(target, file.blobId);
+      }
       const a = document.createElement('a');
       a.href = url; a.download = file.name;
       document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      if (!file.blobId) setTimeout(() => URL.revokeObjectURL(url), 5000);
     }
   },
 );
+
+// 启动时检测 Web Bluetooth 能力，提前给友好提示（避免点击后抛 TypeError）
+if (!(navigator.bluetooth && navigator.bluetooth.requestDevice)) {
+  document.getElementById('cbtn').disabled = true;
+  document.getElementById('hint').textContent = window.isSecureContext
+    ? '当前浏览器不支持蓝牙：请用 Android 版 Chrome 打开；iPhone 请用 Bluefy。'
+    : '蓝牙需要 HTTPS 访问本页（当前不是安全连接）。';
+}
 
 const seenIds = new Set();
 function seen(id) { if (!id) return false; if (seenIds.has(id)) return true; seenIds.add(id); return false; }
@@ -172,7 +239,8 @@ function addFileMsg(sender, name, size, progress) {
     '<div class="body"><div class="meta"><span class="sender"></span><span>'+now()+'</span>' +
     '<span class="tag">文件</span></div><div class="filecard"><div class="ico">📄</div><div class="info">' +
     '<div class="fn"></div><div class="fs"></div></div></div>' +
-    (progress !== undefined ? '<div class="pbar"><div class="pfill"></div></div>' : '') + '</div>';
+    (progress !== undefined ? '<div class="pbar"><div class="pfill"></div></div>' : '') +
+    '<div class="acts"></div></div>';
   el.querySelector('.sender').textContent = sender;
   el.querySelector('.fn').textContent = name;
   el.querySelector('.fs').textContent = fmtSize(size);
@@ -182,12 +250,17 @@ function addFileMsg(sender, name, size, progress) {
   return el;
 }
 window.autoGrow = (el) => { el.style.height='auto'; el.style.height=Math.min(el.scrollHeight,110)+'px'; };
-window.doConnect = () => { if (client.connected) { try { client.device.gatt.disconnect(); } catch {} } else client.connect(); };
-window.send = () => {
+window.doConnect = () => { client.connected ? client.disconnect() : client.connect(); };
+window.send = async () => {
   const t = document.getElementById('text');
   if (!t.value.trim()) return;
-  client.sendText(t.value);
-  addMsg('我', t.value, true);
+  const text = t.value;
+  const ok = await client.sendText(text);
+  if (!ok) {
+    document.getElementById('hint').textContent = '未连接：文本未发送，请先点「连接中心」';
+    return;
+  }
+  addMsg('我', text, true);
   t.value = ''; autoGrow(t);
 };
 window.pickFile = () => document.getElementById('fileInput').click();

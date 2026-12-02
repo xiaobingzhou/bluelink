@@ -1,6 +1,6 @@
 """BlueLink 协议常量：与 web/src/protocol.js 保持一致。
 
-四方（Win 中心 / UOS 中心 / 网页 PWA / Android App）共用这一份定义。
+四方（Win 中心 / Linux 中心 / 网页 PWA / Android App）共用这一份定义。
 帧格式、消息类型、错误码的权威来源是 docs/protocol.md。
 """
 

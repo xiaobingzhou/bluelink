@@ -8,7 +8,7 @@
 
 运行需要蓝牙适配器支持 SPP（经典蓝牙），且已与客户端配对。
 Win: 依赖 pybluez（pip install pybluez），部分适配器不支持监听，需实测。
-UOS/Linux: 依赖 pybluez + bluez，rfcomm 监听。
+Linux: 依赖 pybluez + bluez，rfcomm 监听。
 
 运行：uv run python spp_server.py
 """
@@ -59,8 +59,8 @@ def serve_win():
     return server
 
 
-def serve_uos():
-    """UOS/Linux 端：pybluez 监听。"""
+def serve_linux():
+    """Linux 端：pybluez 监听。"""
     import bluetooth
     server = bluetooth.BluetoothSocket(bluetooth.RFCOMM)
     server.bind(("", bluetooth.PORT_ANY))
@@ -69,7 +69,7 @@ def serve_uos():
     bluetooth.advertise_service(server, "BlueLink-SPP", service_id=SPP_UUID,
                                 service_classes=[SPP_UUID, bluetooth.SERIAL_PORT_CLASS],
                                 profiles=[bluetooth.SERIAL_PORT_PROFILE])
-    log(f"SPP 监听中（UOS），通道 {port}")
+    log(f"SPP 监听中（Linux），通道 {port}")
     return server
 
 
@@ -114,7 +114,7 @@ def main():
     if sys.platform == "win32":
         server = serve_win()
     else:
-        server = serve_uos()
+        server = serve_linux()
     log("等待 SPP 客户端... (Ctrl+C 退出)")
     try:
         while True:

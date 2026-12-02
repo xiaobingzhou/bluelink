@@ -1,11 +1,11 @@
-"""UOS 中心服务端骨架：BlueZ D-Bus GATT 服务端。
+"""Linux 中心服务端骨架：BlueZ D-Bus GATT 服务端。
 
 复用上层协议代码（frame/blob/protocol），GATT 层用 BlueZ 实现。
-本机无 UOS 环境，未实测；供 UOS 开发者按此骨架实现并验证。
+本机无 Linux 环境，未实测；供 Linux 开发者按此骨架实现并验证。
 
 需要：bluez 5.40+、dbus-python 或 dbus-fast、root/CAP_NET_ADMIN。
 
-实现要点（TODO 标注处需 UOS 侧补全）：
+实现要点（TODO 标注处需 Linux 侧补全）：
 1. 注册 org.bluez.GattService1 / GattCharacteristic1 到 /org/bluez/hci0
 2. 创建 LEAdvertisement 广播 Service UUID
 3. WriteValue 回调 → UplinkAssembler.feed(conn_id, value)
@@ -62,7 +62,7 @@ class BlueZHub:
         if mid:
             self.seen.add(mid)
         data = json.dumps(msg, ensure_ascii=False).encode("utf-8")
-        # TODO(UOS): 对每个订阅者按 mtu 分片，通过 D-Bus 发 PropertiesChanged
+        # TODO(Linux): 对每个订阅者按 mtu 分片，通过 D-Bus 发 PropertiesChanged
         # 伪代码：
         # for path, info in self.subscribers.items():
         #     if path == exclude: continue
@@ -73,7 +73,7 @@ class BlueZHub:
 
 async def main():
     LOG.write_text("", encoding="utf-8")
-    log("UOS 中心服务端启动（BlueZ 骨架）")
+    log("Linux 中心服务端启动（BlueZ 骨架）")
 
     hub = BlueZHub()
     blobs = BlobRegistry(BLE_FILE_LIMIT)
@@ -81,12 +81,12 @@ async def main():
     loop = asyncio.get_running_loop()
     assembler = UplinkAssembler(lambda cid, data: loop.call_soon_threadsafe(messages.put_nowait, (cid, data)))
 
-    # TODO(UOS): 初始化 D-Bus 系统总线
+    # TODO(Linux): 初始化 D-Bus 系统总线
     # from dbus_fast.aio import MessageBus
     # bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
     # await register_gatt_service(bus, SERVICE_UUID, UPLINK_UUID, DOWNLINK_UUID)
     # await start_advertising(bus, SERVICE_UUID)
-    log(f"TODO: 注册 GATT 服务 {SERVICE_UUID} 并开始广播（需 UOS 侧实现 D-Bus 层）")
+    log(f"TODO: 注册 GATT 服务 {SERVICE_UUID} 并开始广播（需 Linux 侧实现 D-Bus 层）")
 
     async def handle_message(conn_id: str, raw: bytes):
         try:
@@ -117,7 +117,7 @@ async def main():
 
     task = asyncio.create_task(read_loop())
     log("等待消息... (Ctrl+C 退出)")
-    # TODO(UOS): 启动 D-Bus 事件循环监听 WriteValue / StartNotify
+    # TODO(Linux): 启动 D-Bus 事件循环监听 WriteValue / StartNotify
     try:
         while True:
             await asyncio.sleep(1)

@@ -14,6 +14,7 @@ class BlobTransfer:
     size: int
     chunk_count: int
     sha256: str
+    src: str = ""
     parts: dict[int, bytes] = field(default_factory=dict)
 
     def add_part(self, index: int, data_b64: str):

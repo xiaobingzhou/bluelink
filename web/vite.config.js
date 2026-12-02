@@ -20,7 +20,7 @@ export default defineConfig({
   base: isGitHubPages ? '/bluelink/' : './',
   plugins: [
     VitePWA({
-      registerType: 'prompt',
+      registerType: 'autoUpdate',
       injectRegister: 'auto',
       manifest: {
         name: 'BlueLink · 蓝牙文本同步',
@@ -32,7 +32,11 @@ export default defineConfig({
         start_url: './',
         icons: [],
       },
-      workbox: { globPatterns: ['**/*.{js,css,html,svg,png,json}'] },
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,svg,png,json}'],
+        // 单端口模式下本机控制台与 API 不能被 PWA 的导航回退接管
+        navigateFallbackDenylist: [/^\/console/, /^\/api\//],
+      },
     }),
   ],
   server: { host: true, https, port: 8443, strictPort: true },

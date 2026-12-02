@@ -5,11 +5,16 @@
 #   sh gen_certs.sh                                   # 只含 localhost/127.0.0.1
 #   BLUELINK_IPS="192.168.1.14 172.30.128.1" sh gen_certs.sh
 #
-# 证书输出到 web/certs/（私钥不入库，见 .gitignore）。
+# 在仓库里运行时输出到 web/certs/；在独立前端包里运行时输出到包内 certs/。
+# 私钥不入库（见 .gitignore），也不应打进公开压缩包。
 
 set -e
 DIR=$(cd "$(dirname "$0")" && pwd)
-OUT="$DIR/../web/certs"
+if [ -d "$DIR/../web" ]; then
+    OUT="$DIR/../web/certs"
+else
+    OUT="$DIR/certs"
+fi
 mkdir -p "$OUT"
 
 IPS="${BLUELINK_IPS:-}"

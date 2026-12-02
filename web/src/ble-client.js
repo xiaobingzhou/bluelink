@@ -20,6 +20,8 @@ export class BleClient {
     this.devId = this.loadDevId();
     this.msgId = 0;
     this.connected = false;
+    this.connecting = false;
+    this.manualDisconnect = false;
     this.heartbeatTimer = null;
     this.lastHeartbeat = Date.now();
 
@@ -27,6 +29,9 @@ export class BleClient {
     this.downBuffer = new Map(); // msg_id -> {parts: Map, count, last}
     // 文件接收
     this.incoming = new Map(); // blob_id -> {name,size,sha256,count,parts: Map<index,b64>}
+    // 复用监听器引用，避免重连时重复注册导致消息重复处理
+    this._notifyHandler = (e) => this.onNotify(e);
+    this._dropHandler = () => this.onDrop();
   }
 
   loadDevId() {
@@ -40,23 +45,68 @@ export class BleClient {
 
   log(msg) { this.onLog(msg); }
 
+  // 把浏览器原始异常翻译成用户能看懂的话
+  static friendly(e) {
+    const m = (e && e.message) || String(e || '未知错误');
+    if (e && e.name === 'NotFoundError') return '没有选择设备，已取消连接';
+    if (e && e.name === 'SecurityError') return '需要 HTTPS 页面并点击按钮才能连接蓝牙';
+    if (e && e.name === 'InvalidStateError') return '手机蓝牙未开启，请先打开蓝牙';
+    if (/cancell?ed|chooser/i.test(m)) return '已取消选择设备';
+    if (/NetworkError|GATT|connection|connect/i.test(m)) return '连接失败，请靠近电脑后再试';
+    return m;
+  }
+
+  // 连接 + 服务发现整体重试：Windows BLE 外设首次连接常失败一次，重试即可
+  async openGatt(attempts = 3) {
+    let lastErr;
+    for (let i = 0; i < attempts; i++) {
+      try {
+        const server = await this.device.gatt.connect();
+        const svc = await server.getPrimaryService(SERVICE_UUID);
+        const uplink = await svc.getCharacteristic(UPLINK_UUID);
+        const downlink = await svc.getCharacteristic(DOWNLINK_UUID);
+        return { server, uplink, downlink };
+      } catch (e) {
+        lastErr = e;
+        if (i < attempts - 1) {
+          this.log(`第 ${i + 1} 次连接失败，正在重试…`);
+          try { this.device.gatt.disconnect(); } catch {}
+          await new Promise(r => setTimeout(r, 500 * (i + 1)));
+        }
+      }
+    }
+    throw lastErr;
+  }
+
   // ---- 连接 ----
   async connect() {
+    if (!navigator.bluetooth || !navigator.bluetooth.requestDevice) {
+      this.onState('unsupported');
+      this.log('当前浏览器不支持蓝牙：请用 Android 版 Chrome 打开，iPhone 请用 Bluefy');
+      return;
+    }
+    this.manualDisconnect = false;
     this.onState('connecting');
+    this.connecting = true;
     try {
-      this.device = await navigator.bluetooth.requestDevice({
-        filters: [{ services: [SERVICE_UUID] }],
-        optionalServices: [SERVICE_UUID],
-      });
-      this.device.addEventListener('gattserverdisconnected', () => this.onDrop());
-      this.server = await this.device.gatt.connect();
-      const svc = await this.server.getPrimaryService(SERVICE_UUID);
-      this.uplink = await svc.getCharacteristic(UPLINK_UUID);
-      this.downlink = await svc.getCharacteristic(DOWNLINK_UUID);
+      // 已选过设备就直接重试，不再弹选择器；换中心电脑时刷新页面即可重新选择
+      if (!this.device) {
+        this.device = await navigator.bluetooth.requestDevice({
+          filters: [{ services: [SERVICE_UUID] }],
+          optionalServices: [SERVICE_UUID],
+        });
+        this.device.removeEventListener('gattserverdisconnected', this._dropHandler);
+        this.device.addEventListener('gattserverdisconnected', this._dropHandler);
+      }
+      const { server, uplink, downlink } = await this.openGatt();
+      this.server = server;
+      this.uplink = uplink;
+      this.downlink = downlink;
       // Chrome 订阅缓存 hack：先停再启，强制写 CCCD
       await this.downlink.stopNotifications().catch(() => {});
       await this.downlink.startNotifications();
-      this.downlink.addEventListener('characteristicvaluechanged', (e) => this.onNotify(e));
+      this.downlink.removeEventListener('characteristicvaluechanged', this._notifyHandler);
+      this.downlink.addEventListener('characteristicvaluechanged', this._notifyHandler);
       this.connected = true;
       this.onState('connected');
       this.log('已连接到中心');
@@ -64,11 +114,24 @@ export class BleClient {
       this.startHeartbeat();
     } catch (e) {
       this.onState('disconnected');
-      this.log('连接失败: ' + e.message);
+      this.log('连接失败: ' + BleClient.friendly(e));
+    } finally {
+      this.connecting = false;
     }
   }
 
+  disconnect() {
+    this.manualDisconnect = true;
+    this.connected = false;
+    this.stopHeartbeat();
+    this.onState('disconnected');
+    this.log('已断开');
+    try { this.device?.gatt?.disconnect(); } catch {}
+  }
+
   onDrop() {
+    if (this.manualDisconnect) { this.manualDisconnect = false; return; }
+    if (!this.connected) return; // 连接/重试过程中主动 disconnect 不算掉线
     this.connected = false;
     this.onState('disconnected');
     this.log('蓝牙断开');
@@ -77,22 +140,27 @@ export class BleClient {
   }
 
   async reconnect() {
-    if (!this.device || this.connected) return;
+    if (!this.device || this.connected || this.connecting) return;
+    this.connecting = true;
     try {
-      this.server = await this.device.gatt.connect();
-      const svc = await this.server.getPrimaryService(SERVICE_UUID);
-      this.uplink = await svc.getCharacteristic(UPLINK_UUID);
-      this.downlink = await svc.getCharacteristic(DOWNLINK_UUID);
+      const { server, uplink, downlink } = await this.openGatt();
+      this.server = server;
+      this.uplink = uplink;
+      this.downlink = downlink;
       await this.downlink.stopNotifications().catch(() => {});
       await this.downlink.startNotifications();
-      this.downlink.addEventListener('characteristicvaluechanged', (e) => this.onNotify(e));
+      this.downlink.removeEventListener('characteristicvaluechanged', this._notifyHandler);
+      this.downlink.addEventListener('characteristicvaluechanged', this._notifyHandler);
       this.connected = true;
       this.onState('connected');
       this.log('已重连');
+      this.sendHello(); // 重连也要握手，否则拿不到历史与 MTU 信息
       this.startHeartbeat();
     } catch (e) {
-      this.log('重连失败，稍后重试: ' + e.message);
+      this.log('重连失败，稍后重试: ' + BleClient.friendly(e));
       setTimeout(() => this.reconnect(), 3000);
+    } finally {
+      this.connecting = false;
     }
   }
 
@@ -145,7 +213,9 @@ export class BleClient {
   handleMessage(raw) {
     let msg;
     try { msg = JSON.parse(raw); } catch { return; }
-    if (msg.type === MSG.HB) { this.lastHeartbeat = Date.now(); return; }
+    // 收到任意下行都证明链路存活（不只 hb）
+    this.lastHeartbeat = Date.now();
+    if (msg.type === MSG.HB) return;
     if (msg.type === MSG.HELLO_ACK) { this.log('握手完成'); return; }
     if (msg.type === MSG.HISTORY) {
       const items = msg.data?.items || [];
@@ -197,26 +267,27 @@ export class BleClient {
         ok = hex === entry.sha256;
       }
       this.log(`文件 ${entry.name} 接收${ok ? '完成，校验通过' : '完成，校验失败'}`);
-      this.onFile({ name: entry.name, size: entry.size, bytes, ok });
+      this.onFile({ name: entry.name, size: entry.size, bytes, ok, blobId });
     } catch (e) {
       this.log('文件重组失败: ' + e.message);
     }
   }
 
   // ---- 发送 ----
-  send(msg) {
-    if (!this.connected || !this.uplink) return;
+  async send(msg) {
+    if (!this.connected || !this.uplink) return false;
     msg.v = PROTOCOL_VERSION;
     msg.src = this.devId;
     msg.dst = msg.dst || '*';
     msg.id = msg.id || ('m' + Date.now() + '-' + Math.random().toString(36).slice(2, 6));
     msg.ts = Date.now();
     const payload = enc.encode(JSON.stringify(msg));
-    // Web Bluetooth 无 MTU 查询 API；124 字节是 ATT 默认 MTU(23)-3-6 之上的安全值，
-    // 兼容未协商 MTU 的适配器。下行由服务端按客户端 MTU 分片，上行保守取值即可。
-    const size = 124;
+    // Chrome/BlueZ 连接时都会协商 MTU（中心实测上报上限 512），
+    // 240 字节帧头之外留足余量；比 124 少一半写入次数。
+    const size = 240;
     const count = Math.ceil(payload.length / size) || 1;
     for (let i = 0; i < count; i++) {
+      if (!this.connected) return false;
       const part = payload.slice(i * size, (i + 1) * size);
       const frame = new Uint8Array(6 + part.length);
       frame[0] = (this.msgId >> 8) & 0xFF; frame[1] = this.msgId & 0xFF;
@@ -224,26 +295,29 @@ export class BleClient {
       frame[4] = (count >> 8) & 0xFF; frame[5] = count & 0xFF;
       frame.set(part, 6);
       try {
-        this.uplink.writeValueWithoutResponse(frame);
+        // 逐帧 await：无响应写也是 Promise，不接住失败会静默丢消息
+        await this.uplink.writeValueWithoutResponse(frame);
       } catch (e) {
         this.log('写入失败: ' + e.message);
-        return;
+        return false;
       }
     }
     this.msgId = (this.msgId + 1) & 0xFFFF;
     if (this.msgId === 0) this.msgId = 1;
+    return true;
   }
 
   sendHello() {
-    this.send({ type: MSG.HELLO, data: { ver: PROTOCOL_VERSION, dev_id: this.devId, caps: ['text', 'file'] } });
+    return this.send({ type: MSG.HELLO, data: { ver: PROTOCOL_VERSION, dev_id: this.devId, caps: ['text', 'file'] } });
   }
 
   sendText(text) {
-    this.send({ type: MSG.TEXT, data: { text } });
+    return this.send({ type: MSG.TEXT, data: { text } });
   }
 
   // ---- 文件发送（BLE，≤20MB）----
   async sendFile(file, onProgress) {
+    if (!this.connected) throw new Error('未连接中心');
     const LIMIT = 20 * 1024 * 1024;
     if (file.size > LIMIT) {
       this.log('文件超过 20MB，请用 App 走 SPP 通道');
@@ -265,24 +339,23 @@ export class BleClient {
       sha256 = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
     }
 
-    // 分片：每片 base64 后 ≤ 110 字节（保守，ATT 默认 MTU 可用）
-    const chunk = 80;
+    // 分片：每片 base64 后 ≤ 300 字符（单条消息约 2 帧，实测链路 MTU 足够）
+    const chunk = 300;
     const parts = [];
     for (let i = 0; i < b64.length; i += chunk) parts.push(b64.slice(i, i + chunk));
 
     const blobId = 'f-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
-    this.send({
+    if (!await this.send({
       type: MSG.BLOB_BEGIN,
       data: {
         blob_id: blobId, kind: 'file', name: file.name, mime: file.type,
         size: file.size, chunk_count: parts.length, sha256,
       },
-    });
+    })) throw new Error('连接已断开');
     for (let i = 0; i < parts.length; i++) {
-      this.send({ type: MSG.BLOB_PART, data: { blob_id: blobId, index: i, data: parts[i] } });
+      const ok = await this.send({ type: MSG.BLOB_PART, data: { blob_id: blobId, index: i, data: parts[i] } });
+      if (!ok) throw new Error('连接已断开');
       if (onProgress) onProgress(Math.round((i + 1) / parts.length * 100));
-      // 让出事件循环，避免一次性写爆 BLE 队列
-      await new Promise(r => setTimeout(r, 5));
     }
     this.log(`文件 ${file.name} 已发出（${parts.length} 片）`);
     return blobId;

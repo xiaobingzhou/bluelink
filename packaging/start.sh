@@ -18,5 +18,5 @@ if command -v node >/dev/null 2>&1; then
 fi
 
 echo "[ERROR] Neither python3 nor node found."
-echo "  UOS: sudo apt install python3"
+echo "  Linux: sudo apt install python3"
 exit 1

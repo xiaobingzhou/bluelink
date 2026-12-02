@@ -2,128 +2,492 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>BlueLink 中心 · 消息查看</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>BlueLink 本机控制台</title>
 <style>
   :root { --bg:#0f0f13; --surface:#18181f; --surface2:#22222d; --border:#2e2e3a;
-    --text:#e8e8ef; --dim:#9696a6; --primary:#6366f1; --primary2:#818cf8; --success:#10b981; --danger:#ef4444; }
+    --text:#e8e8ef; --dim:#9696a6; --primary:#6366f1; --primary2:#818cf8; --success:#10b981;
+    --danger:#ef4444; --warn:#f59e0b; }
   * { box-sizing:border-box; margin:0; padding:0; }
   body { font-family:-apple-system,"Microsoft YaHei",sans-serif; background:var(--bg); color:var(--text);
-    height:100vh; display:flex; flex-direction:column; overflow:hidden; }
-  header { padding:14px 20px; background:var(--surface); border-bottom:1px solid var(--border);
+    height:100vh; height:100dvh; display:flex; flex-direction:column; overflow:hidden; }
+  button { font-family:inherit; }
+  .btn { background:var(--surface2); border:1px solid var(--border); color:var(--text);
+    padding:7px 13px; border-radius:8px; font-size:12px; cursor:pointer; transition:.18s; }
+  .btn:hover { background:var(--border); }
+  .btn:disabled { opacity:.45; cursor:not-allowed; }
+  .btn.primary { background:linear-gradient(135deg,var(--primary),var(--primary2));
+    border-color:transparent; color:#fff; }
+  .btn.ghost { background:transparent; padding:3px 8px; font-size:11px; color:var(--dim); }
+  .btn.ghost:hover { color:var(--text); background:var(--surface2); }
+
+  header { padding:12px 20px; background:var(--surface); border-bottom:1px solid var(--border);
     display:flex; align-items:center; gap:12px; flex-shrink:0; }
   .logo { width:34px;height:34px;border-radius:9px;background:linear-gradient(135deg,var(--primary),var(--primary2));
     display:grid;place-items:center;font-size:17px; }
   .title { font-size:15px;font-weight:600; }
-  .sub { font-size:11px;color:var(--dim); }
-  .status { margin-left:auto;display:flex;align-items:center;gap:7px;font-size:12px;color:var(--dim); }
-  .dot { width:8px;height:8px;border-radius:50%;background:var(--success); }
+  .sub { font-size:11px;color:var(--dim);margin-top:2px; }
+  .status { margin-left:auto;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--dim); }
+  .dot { width:8px;height:8px;border-radius:50%;background:var(--dim); }
+  .dot.on { background:var(--success);box-shadow:0 0 9px var(--success); }
   .dot.err { background:var(--danger); }
-  .messages { flex:1;overflow-y:auto;padding:18px 20px; }
-  .empty { text-align:center;color:var(--dim);margin-top:30%;line-height:2; }
+  .pill { background:var(--surface2);border:1px solid var(--border);border-radius:999px;
+    padding:3px 10px;font-size:11px;color:var(--dim); }
+
+  .linkbar { padding:7px 20px; background:var(--bg); border-bottom:1px solid var(--border);
+    display:flex; align-items:center; gap:8px; font-size:11.5px; color:var(--dim); flex-shrink:0; }
+  .linkbar .u { color:var(--primary2); font-family:ui-monospace,Consolas,monospace; font-size:11.5px;
+    overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .linkbar.warn { background:rgba(245,158,11,.07); color:var(--warn); }
+  .linkbar.warn .u { color:var(--warn); }
+
+  .messages { flex:1;min-height:0;overflow-y:auto;padding:18px 20px; }
+  .empty { text-align:center;color:var(--dim);margin-top:22%;line-height:2; }
+  .empty .big { font-size:38px;opacity:.5; }
   .msg { display:flex;gap:12px;margin-bottom:14px;animation:fade .25s ease; }
   @keyframes fade { from{opacity:0;transform:translateY(6px);} }
   .rail { display:flex;flex-direction:column;align-items:center;width:10px;flex-shrink:0; }
   .rail .d { width:8px;height:8px;border-radius:50%;background:var(--primary2);margin-top:5px; }
   .rail .line { flex:1;width:1px;background:var(--border);margin-top:4px; }
+  .msg.own .rail .d { background:var(--success); }
   .body { flex:1;min-width:0; }
   .meta { font-size:11px;color:var(--dim);margin-bottom:5px;display:flex;gap:8px;align-items:center; }
   .sender { color:var(--primary2);font-weight:600; }
-  .bubble { background:var(--surface);border:1px solid var(--border);border-radius:12px;
-    padding:10px 13px;font-size:13.5px;line-height:1.6;white-space:pre-wrap;word-break:break-word; }
+  .msg.own .sender { color:var(--success); }
+  .bubble { position:relative;background:var(--surface);border:1px solid var(--border);border-radius:12px;
+    padding:10px 13px;font-size:13.5px;line-height:1.65;white-space:pre-wrap;word-break:break-word; }
+  .bubble .btns { position:absolute; top:6px; right:6px; display:none; }
+  .bubble:hover .btns { display:block; }
   .file { display:flex;align-items:center;gap:10px;background:var(--surface2);border:1px solid var(--border);
     border-radius:12px;padding:10px 13px; }
   .file .ico { font-size:20px; }
-  .file .fn { font-size:13px;font-weight:500; }
+  .file .info { flex:1;min-width:0; }
+  .file .fn { font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
   .file .fs { font-size:11px;color:var(--dim);margin-top:2px; }
+  .file .path { font-size:10.5px;color:var(--dim);margin-top:3px;overflow:hidden;
+    text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,Consolas,monospace; }
+  .file .acts { display:flex;gap:2px;flex-shrink:0;align-items:center; }
+  .queue-head { display:block;font-size:11px;color:var(--dim);margin:0 0 10px; }
+  .queue-head b { color:var(--text);font-weight:600; }
+  .msg.queue .file { border-style:dashed; }
   .ok { color:var(--success); } .bad { color:var(--danger); }
-  .toolbar { padding:8px 20px;background:var(--surface);border-top:1px solid var(--border);
-    font-size:11px;color:var(--dim);display:flex;justify-content:space-between; }
+  .pbar { height:4px;background:var(--surface2);border-radius:2px;overflow:hidden;margin-top:8px; }
+  .pfill { height:100%;width:0;background:linear-gradient(90deg,var(--primary),var(--primary2));
+    transition:width .25s; }
+
+  .notice { position:fixed; left:50%; bottom:120px; transform:translateX(-50%);
+    background:var(--surface2); border:1px solid var(--border); color:var(--text);
+    padding:9px 16px; border-radius:10px; font-size:12.5px; box-shadow:0 8px 28px rgba(0,0,0,.45);
+    opacity:0; pointer-events:none; transition:.2s; max-width:80%; text-align:center; z-index:9; }
+  .notice.show { opacity:1; }
+  .notice.err { border-color:rgba(239,68,68,.6); color:#fca5a5; }
+  .notice.ok { border-color:rgba(16,185,129,.5); color:#6ee7b7; }
+
+  .composer { padding:12px 20px calc(12px + env(safe-area-inset-bottom)); background:var(--surface);
+    border-top:1px solid var(--border); flex-shrink:0; }
+  .row { display:flex;gap:9px;align-items:flex-end; }
+  textarea { flex:1;background:var(--bg);border:1px solid var(--border);border-radius:12px;
+    color:var(--text);padding:10px 12px;font-size:13.5px;font-family:inherit;resize:none;
+    min-height:42px;max-height:140px;outline:none;line-height:1.5; }
+  textarea:focus { border-color:var(--primary); }
+  .hint { font-size:10.5px;color:var(--dim);margin-top:7px;display:flex;justify-content:space-between;gap:10px; }
+  .hint .warn { color:var(--warn); }
+  @media(max-width:700px){ header{padding:10px 14px;} .linkbar{padding:6px 14px;} .messages{padding:14px;}
+    .composer{padding:10px 14px calc(10px + env(safe-area-inset-bottom));} .sub{display:none;} }
 </style>
 </head>
 <body>
 <header>
   <div class="logo">📡</div>
-  <div><div class="title">BlueLink 中心</div><div class="sub">收到的消息（只读）</div></div>
-  <div class="status"><span class="dot" id="dot"></span><span id="stxt">连接中…</span></div>
+  <div><div class="title">BlueLink 本机控制台</div><div class="sub">本机发送 → 中心队列 → 手机/平板连接后接收</div></div>
+  <div class="status">
+    <span class="dot" id="dot"></span>
+    <span id="stxt">连接中…</span>
+    <span class="pill" id="devs">在线 0 台</span>
+  </div>
 </header>
+
+<div class="linkbar" id="linkbar">
+  <span>手机打开：</span>
+  <span class="u" id="phoneUrl">检测中…</span>
+  <button class="btn ghost" onclick="copyPhoneUrl()">复制</button>
+  <span id="linkHint" style="margin-left:auto"></span>
+</div>
 
 <div class="messages" id="messages">
   <div class="empty" id="empty">
-    <div style="font-size:38px;opacity:.5">📭</div>
-    <div>还没有收到消息</div>
-    <div style="font-size:11px">手机 / 平板连接中心并发送后会显示在这里</div>
+    <div class="big">📭</div>
+    <div>还没有消息</div>
+    <div style="font-size:11px">在下方输入，或让手机打开上面的地址连接中心</div>
   </div>
 </div>
 
-<div class="toolbar">
-  <span>仅本机可见（127.0.0.1）</span>
-  <span id="count">0 条</span>
+<div class="composer">
+  <div class="row">
+    <textarea id="text" placeholder="输入文本，Ctrl+Enter 发送…" oninput="onInput(this)"></textarea>
+    <button class="btn primary" id="sendBtn" onclick="sendText()">发送</button>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <button class="btn" id="fileBtn" onclick="pickFile()" style="flex:1">📎 发送文件（≤20 MB，走蓝牙）</button>
+    <input type="file" id="fileInput" style="display:none" onchange="uploadFile(this.files[0])">
+  </div>
+  <div class="hint">
+    <span id="hint">文件先存到中心，设备连接后自动发送；不按时间过期</span>
+    <span id="count">0 字</span>
+  </div>
 </div>
 
+<div class="notice" id="notice"></div>
+
 <script>
+const $ = (id) => document.getElementById(id);
 let lastKey = '';
-const box = document.getElementById('messages');
-const dot = document.getElementById('dot');
-const stxt = document.getElementById('stxt');
-const countEl = document.getElementById('count');
+let lastData = null;
+let phoneUrl = '';
+let noticeTimer = null;
+
+function toast(text, kind) {
+  const el = $('notice');
+  el.textContent = text;
+  el.className = 'notice show' + (kind ? ' ' + kind : '');
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => { el.className = 'notice'; }, 3200);
+}
 
 function fmtTime(ts) {
   const d = new Date(ts);
-  return String(d.getHours()).padStart(2,'0') + ':' +
-         String(d.getMinutes()).padStart(2,'0') + ':' +
-         String(d.getSeconds()).padStart(2,'0');
+  return String(d.getHours()).padStart(2, '0') + ':' +
+         String(d.getMinutes()).padStart(2, '0') + ':' +
+         String(d.getSeconds()).padStart(2, '0');
 }
 function fmtSize(b) {
   if (!b) return '0 B';
-  return b > 1048576 ? (b/1048576).toFixed(1)+' MB' : (b/1024).toFixed(0)+' KB';
+  return b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : (b / 1024).toFixed(0) + ' KB';
 }
-function nearBottom() {
-  return box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+function srcName(s) { return s === 'center' ? '本机' : (s || '未知设备'); }
+function nearBottom() { const b = $('messages'); return b.scrollHeight - b.scrollTop - b.clientHeight < 80; }
+
+function rankIp(ip) {
+  if (ip.startsWith('192.168.')) return 0;
+  if (ip.startsWith('10.')) return 1;
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(ip)) return 3;
+  return 2;
 }
-function render(items) {
-  // 用「条数 + 最后一条时间戳」做签名，满 50 条后仍能感知新消息
-  const key = items.length + ':' + (items[items.length - 1]?.ts || 0);
-  if (key === lastKey) return;
-  lastKey = key;
-  const atBottom = nearBottom() || items.length <= 1;
-  document.getElementById('empty')?.remove();
-  box.innerHTML = '';
-  for (const m of items) {
+function sortUrls(urls) {
+  return [...(urls || [])].sort((a, b) => {
+    const ia = a.replace(/^https?:\/\//, '').split(':')[0];
+    const ib = b.replace(/^https?:\/\//, '').split(':')[0];
+    return rankIp(ia) - rankIp(ib);
+  });
+}
+
+function copyText(text) {
+  if (!text) return;
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(text).then(
+      () => toast('已复制', 'ok'),
+      () => fallbackCopy(text));
+  } else {
+    fallbackCopy(text);
+  }
+}
+function fallbackCopy(text) {
+  const ta = document.createElement('textarea');
+  ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select();
+  try { document.execCommand('copy'); toast('已复制', 'ok'); }
+  catch { toast('复制失败，请手动选择文本', 'err'); }
+  ta.remove();
+}
+function copyPhoneUrl() { copyText(phoneUrl); }
+
+function joinPath(dir, name) {
+  if (!dir) return name || '';
+  const sep = dir.includes('\\') ? '\\' : '/';
+  return dir.replace(/[\\/]$/, '') + sep + name;
+}
+
+async function revealFile(name) {
+  try {
+    const r = await fetch('/api/reveal', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+    toast('已在资源管理器中打开', 'ok');
+  } catch (e) {
+    toast('打开失败：' + e.message, 'err');
+  }
+}
+
+async function outboxAction(path, blobId, okText) {
+  try {
+    const r = await fetch(path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ blob_id: blobId }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+    toast(okText, 'ok');
+    poll();
+  } catch (e) {
+    toast('操作失败：' + e.message, 'err');
+  }
+}
+function redeliver(blobId) { outboxAction('/api/outbox/redeliver', blobId, '已重新排队'); }
+function deleteQueued(blobId) {
+  if (!confirm('从待发送队列删除这个文件？已送达的设备不受影响。')) return;
+  outboxAction('/api/outbox/delete', blobId, '已从队列删除');
+}
+
+function addBtn(parent, label, fn) {
+  const b = document.createElement('button');
+  b.className = 'btn ghost';
+  b.textContent = label;
+  b.onclick = fn;
+  parent.appendChild(b);
+  return b;
+}
+
+function render(d) {
+  lastData = d;
+  const urls = sortUrls(d.urls && d.urls.lan);
+  phoneUrl = urls[0] || '';
+  $('phoneUrl').textContent = phoneUrl || '未发现局域网 IP';
+  $('stxt').textContent = d.advertising ? 'BLE 广播中' : 'BLE 广播未启动';
+  $('dot').className = 'dot' + (d.advertising ? ' on' : ' err');
+  $('devs').textContent = '在线 ' + d.clients.length + ' 台';
+  const lb = $('linkbar');
+  lb.className = 'linkbar' + (d.clients.length === 0 ? ' warn' : '');
+  const alternates = urls.slice(1).filter((u) => {
+    const ip = u.replace(/^https?:\/\//, '').split(':')[0];
+    return rankIp(ip) < 2;  // 只展示 192.168 / 10 这类常见局域网地址
+  });
+  $('linkHint').textContent = d.clients.length === 0
+    ? '手机未连接；文件会排队，连接后自动发送'
+    : (alternates.length ? '备用：' + alternates.join('  ') : '');
+
+  const box = $('messages');
+  const atBottom = nearBottom() || box.children.length <= 1;
+  box.querySelectorAll('.msg, .prog').forEach(el => el.remove());
+
+  const sending = d.sending || [];
+  const receiving = d.receiving || [];
+  const outbox = d.outbox || { items: [], total_bytes: 0, limit: 0 };
+  const hasAny = d.messages.length || sending.length || receiving.length || outbox.items.length;
+  if (!hasAny) {
+    if (!$('empty')) {
+      const div = document.createElement('div');
+      div.className = 'empty'; div.id = 'empty';
+      div.innerHTML = '<div class="big">📭</div><div>还没有消息</div>' +
+        '<div style="font-size:11px">在下方输入，或让手机打开上面的地址连接中心</div>';
+      box.appendChild(div);
+    }
+  } else {
+    $('empty')?.remove();
+  }
+
+  for (const r of receiving) {
+    const p = r.total ? Math.round(r.got / r.total * 100) : 0;
     const el = document.createElement('div');
-    el.className = 'msg';
+    el.className = 'msg prog';
+    el.innerHTML = '<div class="rail"><div class="d"></div><div class="line"></div></div>' +
+      '<div class="body"><div class="meta"><span class="sender"></span><span>接收中</span>' +
+      '<span>' + p + '%</span></div><div class="file"><div class="ico">📥</div><div class="info">' +
+      '<div class="fn"></div><div class="fs">' + fmtSize(r.size) + ' · ' + r.got + '/' + r.total + ' 片</div>' +
+      '</div></div><div class="pbar"><div class="pfill" style="width:' + p + '%"></div></div></div>';
+    el.querySelector('.sender').textContent = srcName(r.src);
+    el.querySelector('.fn').textContent = r.name || '(文件)';
+    box.appendChild(el);
+  }
+  for (const s of sending) {
+    const p = s.total ? Math.round(s.sent / s.total * 100) : 0;
+    const label = s.state === 'done' ? '已发出' : s.state === 'error' ? '发送失败' : '发送中';
+    const el = document.createElement('div');
+    el.className = 'msg prog own';
+    el.innerHTML = '<div class="rail"><div class="d"></div><div class="line"></div></div>' +
+      '<div class="body"><div class="meta"><span class="sender">本机</span><span>' + label + '</span>' +
+      '<span>' + p + '% · ' + (s.to ? '发给 ' + s.to : '等待设备') + '</span></div>' +
+      '<div class="file"><div class="ico">📤</div>' +
+      '<div class="info"><div class="fn"></div><div class="fs">' + fmtSize(s.size) + ' · ' +
+      s.sent + '/' + s.total + ' 片</div></div></div><div class="pbar"><div class="pfill" style="width:' +
+      p + '%"></div></div></div>';
+    el.querySelector('.fn').textContent = s.name || '(文件)';
+    box.appendChild(el);
+  }
+
+  if (outbox.items.length) {
+    const head = document.createElement('div');
+    head.className = 'msg queue-head';
+    head.innerHTML = '<b>待发送文件 ' + outbox.items.length + '</b><span>　' +
+      fmtSize(outbox.total_bytes) + ' / ' +
+      Math.round((outbox.limit || 0) / 1048576) + ' MB · 不按时间过期</span>';
+    box.appendChild(head);
+    for (const it of outbox.items) {
+      const el = document.createElement('div');
+      el.className = 'msg queue';
+      el.innerHTML = '<div class="rail"><div class="d"></div><div class="line"></div></div>' +
+        '<div class="body"><div class="meta"><span class="sender">本机</span><span>' +
+        (it.delivered_count ? '已送达 ' + it.delivered_count + ' 台' : '等待设备连接') +
+        '</span></div><div class="file"><div class="ico">📦</div><div class="info">' +
+        '<div class="fn"></div><div class="fs">' + fmtSize(it.size) +
+        ' · 连接后自动发送</div></div><span class="acts"></span></div></div>';
+      el.querySelector('.fn').textContent = it.name || '(文件)';
+      addBtn(el.querySelector('.acts'), '重发', () => redeliver(it.blob_id));
+      addBtn(el.querySelector('.acts'), '删除', () => deleteQueued(it.blob_id));
+      box.appendChild(el);
+    }
+  }
+
+  for (const m of d.messages) {
+    const el = document.createElement('div');
+    el.className = 'msg' + (m.src === 'center' ? ' own' : '');
     const rail = '<div class="rail"><div class="d"></div><div class="line"></div></div>';
     if (m.type === 'file') {
       el.innerHTML = rail + '<div class="body"><div class="meta"><span class="sender"></span>' +
-        '<span>' + fmtTime(m.ts) + '</span><span class="' + (m.ok ? 'ok' : 'bad') + '">' +
-        (m.ok ? '校验通过' : '校验失败') + '</span></div>' +
-        '<div class="file"><div class="ico">📄</div><div><div class="fn"></div>' +
-        '<div class="fs">' + fmtSize(m.size) + ' · 已保存到 inbox/</div></div></div></div>';
-      el.querySelector('.sender').textContent = m.src || '未知';
+        '<span>' + fmtTime(m.ts) + '</span>' +
+        (m.src === 'center'
+          ? '<span class="ok">已发出</span>'
+          : '<span class="' + (m.ok ? 'ok' : 'bad') + '">' +
+            (m.ok ? '校验通过' : '校验失败') + '</span>') +
+        '</div><div class="file"><div class="ico">' +
+        (m.src === 'center' ? '📤' : '📄') + '</div><div class="info"><div class="fn"></div>' +
+        '<div class="fs"></div></div><span class="acts"></span></div></div>';
+      el.querySelector('.sender').textContent = srcName(m.src);
       el.querySelector('.fn').textContent = m.name || '(文件)';
+      const fs = el.querySelector('.fs');
+      if (m.src === 'center') {
+        fs.textContent = fmtSize(m.size) + ' · 已通过蓝牙发出';
+      } else if (m.file) {
+        const path = m.path || joinPath(d.inbox, m.file);
+        fs.textContent = fmtSize(m.size) + ' · 已保存到本机（不会过期）';
+        const p = document.createElement('div');
+        p.className = 'path';
+        p.textContent = path;
+        p.title = path;
+        el.querySelector('.info').appendChild(p);
+        addBtn(el.querySelector('.acts'), '打开文件夹', () => revealFile(m.file));
+        addBtn(el.querySelector('.acts'), '复制路径', () => copyText(path));
+      } else {
+        fs.textContent = fmtSize(m.size) + ' · 未落盘';
+      }
     } else {
       el.innerHTML = rail + '<div class="body"><div class="meta"><span class="sender"></span>' +
-        '<span>' + fmtTime(m.ts) + '</span></div><div class="bubble"></div></div>';
-      el.querySelector('.sender').textContent = m.src || '未知';
-      el.querySelector('.bubble').textContent = m.text || '';
+        '<span>' + fmtTime(m.ts) + '</span></div><div class="bubble"><span class="txt"></span>' +
+        '<span class="btns"></span></div></div>';
+      el.querySelector('.sender').textContent = srcName(m.src);
+      el.querySelector('.txt').textContent = m.text || '';
+      addBtn(el.querySelector('.btns'), '复制', () => copyText(m.text || ''));
     }
     box.appendChild(el);
   }
-  countEl.textContent = items.length + ' 条';
+
   if (atBottom) box.scrollTop = box.scrollHeight;
 }
+
+function signature(d) {
+  return [
+    d.messages.length,
+    d.messages.length ? d.messages[d.messages.length - 1].ts : 0,
+    d.clients.length,
+    d.advertising,
+    (d.receiving || []).map(r => r.got + '/' + r.total).join(','),
+    (d.sending || []).map(s => s.sent + '/' + s.total + ':' + s.state).join(','),
+    ((d.outbox || {}).items || []).map(i => i.blob_id + ':' + i.delivered_count).join(','),
+    (d.outbox || {}).total_bytes || 0,
+  ].join('|');
+}
+
 async function poll() {
   try {
     const r = await fetch('/api/messages', { cache: 'no-store' });
-    const j = await r.json();
-    dot.classList.remove('err');
-    stxt.textContent = '实时更新中';
-    render(j.messages || []);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    const key = signature(d);
+    if (key !== lastKey) {
+      lastKey = key;
+      render(d);
+    } else {
+      $('dot').className = 'dot' + (d.advertising ? ' on' : ' err');
+      $('stxt').textContent = d.advertising ? 'BLE 广播中' : 'BLE 广播未启动';
+    }
   } catch (e) {
-    dot.classList.add('err');
-    stxt.textContent = '连接断开';
+    $('dot').className = 'dot err';
+    $('stxt').textContent = '连接断开';
   }
 }
+
+window.onInput = (el) => {
+  el.style.height = 'auto';
+  el.style.height = Math.min(el.scrollHeight, 140) + 'px';
+  const n = el.value.length;
+  $('count').textContent = n + ' 字';
+  $('count').className = n > 10000 ? 'warn' : '';
+  $('hint').textContent = n > 10000
+    ? '文本较长，蓝牙发送很慢，建议改用「发送文件」'
+    : '文件先存到中心，设备连接后自动发送；不按时间过期';
+};
+
+window.sendText = async () => {
+  const t = $('text');
+  const text = t.value;
+  if (!text.trim()) return;
+  const btn = $('sendBtn');
+  btn.disabled = true;
+  try {
+    const r = await fetch('/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'text', data: { text } }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+    t.value = ''; onInput(t);
+    if (j.clients > 0) toast('已发送给 ' + j.clients + ' 台设备', 'ok');
+    else toast('当前无设备在线：已存入历史，手机连接后会补发最近 10 条', 'ok');
+    poll();
+  } catch (e) {
+    toast('发送失败：' + e.message, 'err');
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+window.pickFile = () => $('fileInput').click();
+
+window.uploadFile = async (file) => {
+  if (!file) return;
+  $('fileInput').value = '';
+  if (file.size > 20 * 1024 * 1024) {
+    toast('文件超过 20MB，BLE 通道不支持；大文件请用 App 走 SPP', 'err');
+    return;
+  }
+  const btn = $('fileBtn');
+  btn.disabled = true;
+  try {
+    const r = await fetch('/upload?name=' + encodeURIComponent(file.name) +
+      '&mime=' + encodeURIComponent(file.type || 'application/octet-stream'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: file,
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+    if (j.clients > 0) toast('已保存，正在发送给 ' + j.clients + ' 台设备', 'ok');
+    else toast('已保存，手机连接后自动发送；不会过期', 'ok');
+    poll();
+  } catch (e) {
+    toast('文件发送失败：' + e.message, 'err');
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+$('text').addEventListener('keydown', (e) => {
+  if (e.ctrlKey && e.key === 'Enter') { e.preventDefault(); sendText(); }
+});
+
 poll();
 setInterval(poll, 1500);
 </script>
