@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>P0 中心自连验证</title>
+<style>
+  body { font-family: -apple-system, "Microsoft YaHei", sans-serif; background:#0f0f13; color:#e8e8ef; padding:24px; max-width:680px; margin:auto; }
+  h1 { font-size:18px; } button { background:#6366f1; border:none; color:#fff; padding:10px 16px; border-radius:8px; font-size:14px; cursor:pointer; margin:6px 6px 6px 0; }
+  button:disabled { opacity:.5; }
+  #log { background:#18181f; border:1px solid #2e2e3a; border-radius:10px; padding:14px; margin-top:16px; font-family:monospace; font-size:12px; line-height:1.8; white-space:pre-wrap; min-height:200px; }
+  .ok { color:#10b981; } .err { color:#ef4444; } .warn { color:#f59e0b; }
+</style>
+</head>
+<body>
+<h1>P0 验证：浏览器 Web Bluetooth 连本机 GATT</h1>
+<p style="color:#9696a6;font-size:13px">测试地址须为 localhost（安全上下文）。点击下方按钮，在弹出选择器中选中本机（电脑名）。</p>
+<button id="scanBtn" onclick="scan()">扫描并连接中心</button>
+<button id="writeBtn" onclick="writeText()" disabled>写入测试文本</button>
+<div id="log"></div>
+
+<script>
+const SERVICE = '7d9f0001-3c4e-4b6a-9f2e-1a2b3c4d5e6f';
+const UPLINK = '7d9f0002-3c4e-4b6a-9f2e-1a2b3c4d5e6f';
+const DOWNLINK = '7d9f0003-3c4e-4b6a-9f2e-1a2b3c4d5e6f';
+let device, server, uplink, downlink;
+
+function log(msg, cls='') {
+  const el = document.getElementById('log');
+  const span = document.createElement('span');
+  span.className = cls;
+  span.textContent = new Date().toLocaleTimeString() + ' ' + msg + '\n';
+  el.appendChild(span);
+  el.scrollTop = el.scrollHeight;
+}
+
+async function scan() {
+  log('检查 Web Bluetooth 支持...');
+  if (!navigator.bluetooth) { log('FAIL 浏览器不支持 Web Bluetooth', 'err'); return; }
+  log('isSecureContext=' + window.isSecureContext, window.isSecureContext ? 'ok' : 'err');
+  try {
+    log('调用 requestDevice（请在弹窗中选择本机）...', 'warn');
+    device = await navigator.bluetooth.requestDevice({
+      filters: [{ services: [SERVICE] }],
+      optionalServices: [SERVICE],
+    });
+    log('OK 选中设备: ' + (device.name || '(无名)'), 'ok');
+    device.addEventListener('gattserverdisconnected', () => log('WARN 断链', 'warn'));
+    log('连接 GATT...');
+    server = await device.gatt.connect();
+    log('OK GATT 已连接', 'ok');
+    const svc = await server.getPrimaryService(SERVICE);
+    uplink = await svc.getCharacteristic(UPLINK);
+    downlink = await svc.getCharacteristic(DOWNLINK);
+    log('OK 特征值已获取', 'ok');
+    await downlink.startNotifications();
+    downlink.addEventListener('characteristicvaluechanged', e => {
+      const v = new TextDecoder().decode(e.target.value.buffer);
+      log('收到通知: ' + v, 'ok');
+    });
+    log('OK 订阅下行通知', 'ok');
+    document.getElementById('writeBtn').disabled = false;
+    log('PASS 中心自连全部通过', 'ok');
+  } catch (e) {
+    log('FAIL ' + e.name + ': ' + e.message, 'err');
+  }
+}
+
+async function writeText() {
+  if (!uplink) return;
+  const data = new TextEncoder().encode('P0 hello from browser');
+  try {
+    await uplink.writeValueWithoutResponse(data);
+    log('已写入 ' + data.length + ' 字节（看服务端日志确认）', 'ok');
+  } catch (e) {
+    log('写入失败 ' + e.name + ': ' + e.message, 'err');
+  }
+}
+</script>
+</body>
+</html>

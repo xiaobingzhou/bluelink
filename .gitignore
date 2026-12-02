@@ -1,0 +1,19 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Node
+node_modules/
+dist/
+
+# 自签证书私钥（用 packaging/gen_certs.sh 重新生成）
+**/certs/*.pem
+**/certs/*.pfx
+
+# 运行时产物
+*.log
+inbox/
+
+# 打包产物
+*.zip
