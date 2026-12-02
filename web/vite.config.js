@@ -5,10 +5,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
-const https = {
-  key: fs.readFileSync(path.join(root, 'certs/key.pem')),
-  cert: fs.readFileSync(path.join(root, 'certs/cert.pem')),
-};
+// 证书只在本地开发时存在（已 gitignore）；CI 构建时跳过 HTTPS，避免 readFileSync 抛错。
+const keyFile = path.join(root, 'certs/key.pem');
+const certFile = path.join(root, 'certs/cert.pem');
+const https = fs.existsSync(keyFile) && fs.existsSync(certFile)
+  ? { key: fs.readFileSync(keyFile), cert: fs.readFileSync(certFile) }
+  : undefined;
 
 // 部署到 GitHub Pages 的子路径时，base 设为 '/bluelink/'；
 // 本地开发/独立域名部署时设为 './'（相对路径，两者都兼容）。
