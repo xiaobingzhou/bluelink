@@ -1,6 +1,16 @@
 @echo off
 setlocal
+title BlueLink
 cd /d "%~dp0"
+
+if not exist "%~dp0dist\index.html" (
+  echo.
+  echo [ERROR] dist\index.html not found.
+  echo Please extract the COMPLETE zip, not only start.bat.
+  echo.
+  pause
+  exit /b 1
+)
 
 rem ---------------------------------------------------------------
 rem Fallback chain:
@@ -9,13 +19,16 @@ rem   2) Node.js   -> HTTPS (full function, phone supported)
 rem   3) PowerShell-> HTTP  (localhost preview only, no Web Bluetooth)
 rem ---------------------------------------------------------------
 
-python -c "import sys" >nul 2>nul
+rem IMPORTANT: python/py/node may be .bat/.cmd shims (pyenv, conda).
+rem Calling a batch file from a batch file WITHOUT "call" transfers control
+rem and never returns, so "pause" below is skipped and the window closes.
+call python -c "import sys" >nul 2>nul
 if %errorlevel%==0 goto :run_python
 
-py -3 -c "import sys" >nul 2>nul
+call py -3 -c "import sys" >nul 2>nul
 if %errorlevel%==0 goto :run_py_launcher
 
-node -v >nul 2>nul
+call node -v >nul 2>nul
 if %errorlevel%==0 goto :run_node
 
 goto :run_ps
@@ -23,17 +36,17 @@ goto :run_ps
 
 :run_python
 echo [INFO] Using Python 3 (HTTPS mode).
-python serve.py %*
+call python serve.py %*
 goto :end
 
 :run_py_launcher
 echo [INFO] Using Python 3 via py launcher (HTTPS mode).
-py -3 serve.py %*
+call py -3 serve.py %*
 goto :end
 
 :run_node
 echo [INFO] Python not found, using Node.js (HTTPS mode).
-node serve.js %*
+call node serve.js %*
 goto :end
 
 :run_ps

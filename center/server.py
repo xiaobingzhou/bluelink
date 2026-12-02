@@ -10,6 +10,7 @@
 """
 
 import asyncio
+import collections
 import json
 import sys
 from datetime import datetime
@@ -89,13 +90,31 @@ class Hub:
         self.msg_id = 0
         self.send_lock = asyncio.Lock()
         self.history: list[dict] = []  # 最近 N 条可见消息，供新客户端补发
+        # 查看页用的最近消息（比协议 history 多，独立生命周期）
+        self.recent: collections.deque = collections.deque(maxlen=50)
 
     def remember(self, msg: dict):
-        """记录可见消息（文本/blob 完成），上限 HISTORY_LIMIT。"""
-        if msg.get("type") in (MSG.TEXT, MSG.BLOB_DONE):
-            self.history.append(json.loads(json.dumps(msg)))  # 浅拷贝隔离
-            if len(self.history) > HISTORY_LIMIT:
-                self.history = self.history[-HISTORY_LIMIT:]
+        """记录可见消息：history 供协议补发（10 条），recent 供查看页（50 条）。"""
+        t = msg.get("type")
+        if t not in (MSG.TEXT, MSG.BLOB_DONE):
+            return
+        self.history.append(json.loads(json.dumps(msg)))  # 拷贝隔离
+        if len(self.history) > HISTORY_LIMIT:
+            self.history = self.history[-HISTORY_LIMIT:]
+
+        data = msg.get("data", {})
+        ts = msg.get("ts") or int(datetime.now().timestamp() * 1000)
+        if t == MSG.TEXT:
+            self.recent.append({
+                "ts": ts, "src": msg.get("src", ""), "type": "text",
+                "text": data.get("text", ""),
+            })
+        else:
+            self.recent.append({
+                "ts": ts, "src": data.get("from") or msg.get("src", ""), "type": "file",
+                "name": data.get("name", ""), "size": data.get("size", 0),
+                "ok": bool(data.get("ok")),
+            })
 
     async def send_history(self, dst: str):
         """向指定客户端补发历史。"""
@@ -296,9 +315,11 @@ async def main():
                 done = {
                     "v": PROTOCOL_VERSION, "type": MSG.BLOB_DONE, "src": CENTER_ID, "dst": "*",
                     "id": "done-" + blob_id, "ts": int(datetime.now().timestamp() * 1000),
-                    "data": {"blob_id": blob_id, "ok": ok, "name": t.name, "size": t.size},
+                    "data": {"blob_id": blob_id, "ok": ok, "name": t.name, "size": t.size,
+                             "from": src},
                 }
                 await hub.broadcast(done)
+                hub.remember(done)
                 if ok:
                     blobs.remove(blob_id)
             elif t and data.get("index", 0) % 50 == 0:
@@ -334,6 +355,31 @@ async def main():
     class LoopbackHandler(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
+
+        def do_GET(self):
+            if self.path in ("/", "/index.html"):
+                viewer = Path(__file__).parent / "viewer.html"
+                try:
+                    body = viewer.read_bytes()
+                except OSError:
+                    body = b"<h1>viewer.html not found</h1>"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if self.path == "/api/messages":
+                body = json.dumps({"messages": list(hub.recent)}, ensure_ascii=False).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            self.send_response(404)
+            self.end_headers()
 
         def do_POST(self):
             if self.path != "/send":

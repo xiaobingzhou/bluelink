@@ -48,6 +48,7 @@ uv run python server.py
 ```
 
 - BLE 广播启动后，手机 Chrome 打开网页（见下）即可扫描连接
+- **中心查看页**：浏览器打开 `http://127.0.0.1:8766/`，可实时看到收到的文本与文件（只读，最近 50 条）
 - 中心自身发文本：`POST http://127.0.0.1:8766/send`，body 为消息 JSON
 - 大文件（>20MB）：先配对，`uv add pybluez` 后运行 `uv run python spp_server.py`
 
@@ -79,6 +80,17 @@ npm run build      # 产出 dist/，含 PWA
 - blob 只转发最后一片，改为逐片转发
 - 中心收到文件不落盘，现保存到 `center/inbox/`（重名自动加序号）
 - 新增历史同步：中心保留最近 10 条，客户端重连/握手时补发
+
+## 真机验证清单（发布门槛）
+
+1. 启动中心：`cd center && uv run python server.py`，日志出现「BLE 广播已启动」
+2. 启动前端：解压 `bluelink-frontend-v0.3.0.zip`，双击 `start.bat`（或 `cmd /c start.bat 9443`），窗口打印访问地址
+3. 手机 Chrome 打开地址 → 信任自签证书 → 「连接中心」选择电脑
+4. 手机发文本 → 中心查看页与 `server.log` 都能看到
+5. 中心反向发：`POST http://127.0.0.1:8766/send` → 手机收到
+6. 手机断开重连 → 收到最近 10 条历史
+7. 手机发 ≤1MB 文件 → 进度走完，`center/inbox/` 出现文件且校验通过
+8. 第二台设备同时在线时，两端各发文本互不串流
 
 ## 仍需你/开发者完成的部分
 
