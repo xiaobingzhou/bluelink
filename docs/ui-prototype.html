@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#0f0f13">
+<title>BlueLink · 蓝牙文本同步</title>
+<style>
+  :root {
+    --bg: #0f0f13; --surface: #18181f; --surface2: #22222d;
+    --border: #2e2e3a; --text: #e8e8ef; --dim: #9696a6;
+    --primary: #6366f1; --primary2: #818cf8;
+    --success: #10b981; --danger: #ef4444;
+    --radius: 12px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Microsoft YaHei", sans-serif;
+    background: var(--bg); color: var(--text);
+    height: 100vh; display: flex; flex-direction: column; overflow: hidden;
+  }
+  header {
+    padding: 14px 20px; background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: 12px; flex-shrink: 0;
+  }
+  .logo {
+    width: 34px; height: 34px; border-radius: 9px; flex-shrink: 0;
+    background: linear-gradient(135deg, var(--primary), var(--primary2));
+    display: grid; place-items: center; font-size: 17px;
+  }
+  .title { font-size: 15px; font-weight: 600; letter-spacing: .3px; }
+  .subtitle { font-size: 11px; color: var(--dim); margin-top: 1px; }
+  .status { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); flex-shrink: 0; }
+  .dot.on { background: var(--success); box-shadow: 0 0 9px var(--success); }
+  .status-text { font-size: 12px; color: var(--dim); white-space: nowrap; }
+  .btn {
+    background: var(--surface2); border: 1px solid var(--border); color: var(--text);
+    padding: 7px 13px; border-radius: 8px; font-size: 12px; cursor: pointer;
+    transition: .18s; white-space: nowrap;
+  }
+  .btn:hover { background: var(--border); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .btn.primary {
+    background: linear-gradient(135deg, var(--primary), var(--primary2));
+    border-color: transparent; color: #fff; font-weight: 500;
+  }
+  .btn.primary:hover { filter: brightness(1.12); }
+  .btn.ghost { background: transparent; }
+
+  .messages { flex: 1; overflow-y: auto; padding: 18px 20px; }
+  .empty { text-align: center; color: var(--dim); margin-top: 32%; line-height: 2; }
+  .empty .big { font-size: 40px; opacity: .5; }
+  .msg { display: flex; gap: 12px; margin-bottom: 16px; animation: fade .28s ease; }
+  @keyframes fade { from { opacity: 0; transform: translateY(8px); } }
+  .rail { display: flex; flex-direction: column; align-items: center; width: 10px; flex-shrink: 0; }
+  .rail .d { width: 8px; height: 8px; border-radius: 50%; background: var(--primary2); margin-top: 5px; }
+  .rail .line { flex: 1; width: 1px; background: var(--border); margin-top: 4px; }
+  .msg.own .rail .d { background: var(--success); }
+  .body { flex: 1; min-width: 0; }
+  .meta { font-size: 11px; color: var(--dim); margin-bottom: 6px; display: flex; gap: 8px; align-items: center; }
+  .sender { color: var(--primary2); font-weight: 600; }
+  .msg.own .sender { color: var(--success); }
+  .bubble {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 11px 13px;
+    font-size: 13.5px; line-height: 1.65; white-space: pre-wrap; word-break: break-word;
+  }
+  .msg.own .bubble { border-color: rgba(16,185,129,.4); }
+  .tag {
+    font-size: 10px; color: var(--dim); border: 1px solid var(--border);
+    padding: 1px 6px; border-radius: 5px;
+  }
+  .tag.long { color: var(--primary2); border-color: rgba(99,102,241,.4); }
+  .tag.file { color: var(--success); border-color: rgba(16,185,129,.4); }
+  .file-card {
+    display: flex; align-items: center; gap: 11px;
+    background: var(--surface2); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 11px 13px;
+  }
+  .file-icon { font-size: 22px; flex-shrink: 0; }
+  .file-info { flex: 1; min-width: 0; }
+  .file-name { font-size: 13.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .file-size { font-size: 10.5px; color: var(--dim); margin-top: 2px; }
+  .progress { margin-top: 9px; }
+  .pbar { height: 4px; background: var(--surface2); border-radius: 2px; overflow: hidden; }
+  .pfill { height: 100%; width: 0%; background: linear-gradient(90deg,var(--primary),var(--primary2)); transition: width .3s; }
+  .ptext { font-size: 10.5px; color: var(--dim); margin-top: 4px; }
+
+  .input-area { padding: 13px 20px 16px; background: var(--surface); border-top: 1px solid var(--border); flex-shrink: 0; }
+  .row { display: flex; gap: 9px; align-items: flex-end; }
+  textarea {
+    flex: 1; background: var(--bg); border: 1px solid var(--border);
+    border-radius: var(--radius); color: var(--text); padding: 10px 12px;
+    font-size: 13.5px; font-family: inherit; resize: none; min-height: 40px;
+    max-height: 110px; outline: none; line-height: 1.5;
+  }
+  textarea:focus { border-color: var(--primary); }
+  .col { display: flex; flex-direction: column; gap: 6px; }
+  .hint { font-size: 10.5px; color: var(--dim); margin-top: 8px; text-align: center; }
+  .longbox { display: none; }
+  .longbox.on { display: block; }
+  .simple.off { display: none; }
+  .stat { font-size: 11px; color: var(--dim); display: flex; justify-content: space-between; margin: 7px 2px 0; }
+  @media (max-width: 600px) {
+    header { padding: 11px 14px; } .messages { padding: 14px; }
+    .input-area { padding: 11px 14px 13px; } .title { font-size: 14px; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">📡</div>
+  <div>
+    <div class="title">BlueLink</div>
+    <div class="subtitle">蓝牙文本同步 · PWA</div>
+  </div>
+  <div class="status">
+    <span class="dot" id="dot"></span>
+    <span class="status-text" id="statusText">未连接</span>
+    <button class="btn primary" id="connectBtn" onclick="toggleConnect()">连接中心</button>
+  </div>
+</header>
+
+<div class="messages" id="messages">
+  <div class="empty" id="empty">
+    <div class="big">📭</div>
+    <div>连接中心后，收发文本会显示在这里</div>
+    <div style="font-size:11px">纯蓝牙 · 不同网络也能用</div>
+  </div>
+</div>
+
+<div class="input-area">
+  <div class="simple" id="simple">
+    <div class="row">
+      <textarea id="text" placeholder="输入文本，Ctrl+Enter 发送…" oninput="autoGrow(this)"></textarea>
+      <div class="col">
+        <button class="btn primary" id="sendBtn" onclick="sendText()" disabled>发送</button>
+        <button class="btn ghost" onclick="openLong()">长文</button>
+      </div>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button class="btn ghost" id="fileBtn" onclick="sendFile()" disabled style="flex:1">📎 发送文件（≤20 MB）</button>
+    </div>
+    <div class="hint">文本/文件都走蓝牙分片通道 · 无法断点续传时会补缺片</div>
+  </div>
+
+  <div class="longbox" id="longbox">
+    <textarea id="longtext" placeholder="粘贴或输入长文本…" oninput="updateStat()" style="min-height:90px"></textarea>
+    <div class="stat"><span id="longStat">0 字 · 约 0 片</span><span>分片上限由 MTU 决定</span></div>
+    <div class="row" style="margin-top:9px">
+      <button class="btn" onclick="closeLong()" style="margin-left:auto">取消</button>
+      <button class="btn primary" onclick="sendLong()" id="longSendBtn">发送长文</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  let connected = false;
+  const colors = ['手机','平板','UOS','中心'];
+  function now(){ const d=new Date(); return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'); }
+
+  function toggleConnect(){
+    connected = !connected;
+    document.getElementById('dot').classList.toggle('on', connected);
+    document.getElementById('statusText').textContent = connected ? '已连接 · Win 中心' : '未连接';
+    document.getElementById('connectBtn').textContent = connected ? '断开' : '连接中心';
+    document.getElementById('sendBtn').disabled = !connected;
+    document.getElementById('fileBtn').disabled = !connected;
+    if(connected){
+      hideEmpty();
+      addMsg('系统','已连接到中心，可以开始收发文本',false);
+    }
+  }
+  function hideEmpty(){ const e=document.getElementById('empty'); if(e) e.remove(); }
+  function autoGrow(el){ el.style.height='auto'; el.style.height=Math.min(el.scrollHeight,110)+'px'; }
+
+  function addMsg(sender, text, own, isLong){
+    hideEmpty();
+    const box=document.getElementById('messages');
+    const el=document.createElement('div');
+    el.className='msg'+(own?' own':'');
+    el.innerHTML='<div class="rail"><div class="d"></div><div class="line"></div></div>'+
+      '<div class="body"><div class="meta"><span class="sender">'+sender+'</span><span>'+now()+'</span>'+
+      (isLong?'<span class="tag long">长文</span>':'')+'</div>'+
+      '<div class="bubble"></div></div>';
+    el.querySelector('.bubble').textContent=text;
+    box.appendChild(el);
+    box.scrollTop=box.scrollHeight;
+    return el;
+  }
+
+  function sendText(){
+    if(!connected) return;
+    const t=document.getElementById('text');
+    if(!t.value.trim()) return;
+    addMsg('我', t.value, true);
+    t.value=''; autoGrow(t);
+    // 模拟广播到其他端
+    setTimeout(()=>{},100);
+  }
+
+  function openLong(){
+    document.getElementById('simple').classList.add('off');
+    document.getElementById('longbox').classList.add('on');
+    document.getElementById('longtext').focus();
+  }
+  function closeLong(){
+    document.getElementById('simple').classList.remove('off');
+    document.getElementById('longbox').classList.remove('on');
+  }
+  function updateStat(){
+    const n=document.getElementById('longtext').value.length;
+    document.getElementById('longStat').textContent=n+' 字 · 约 '+Math.max(1,Math.ceil(n/200))+' 片';
+  }
+  function sendLong(){
+    if(!connected) return;
+    const t=document.getElementById('longtext');
+    if(!t.value.trim()) return;
+    const el=addMsg('我', t.value.slice(0,80)+(t.value.length>80?'…（全文 '+t.value.length+' 字）':''), true, true);
+    const wrap=document.createElement('div');
+    wrap.className='progress';
+    wrap.innerHTML='<div class="pbar"><div class="pfill"></div></div><div class="ptext">分片传输中 0% · 可断点续传</div>';
+    el.querySelector('.body').appendChild(wrap);
+    const fill=wrap.querySelector('.pfill'), txt=wrap.querySelector('.ptext');
+    let p=0;
+    const timer=setInterval(()=>{
+      p+=Math.ceil(Math.random()*18);
+      if(p>=100){ p=100; clearInterval(timer); txt.textContent='传输完成 · SHA256 校验通过'; }
+      else txt.textContent='分片传输中 '+p+'% · 可断点续传';
+      fill.style.width=p+'%';
+    },220);
+    t.value=''; updateStat(); closeLong();
+  }
+
+  function sendFile(){
+    if(!connected) return;
+    // 演示：模拟选择了一个 6.4 MB 文件
+    const name='项目资料.pdf', size=6.4;
+    const el=addMsg('我','',true,false);
+    const head=document.createElement('div');
+    head.className='meta';
+    head.innerHTML='<span class="tag file">文件</span><span>SPP 通道 · '+size+' MB</span>';
+    el.querySelector('.bubble').replaceWith(head);
+    const card=document.createElement('div');
+    card.className='file-card';
+    card.innerHTML='<div class="file-icon">📄</div><div class="file-info">'+
+      '<div class="file-name">'+name+'</div><div class="file-size">'+size+' MB · 经典蓝牙 SPP</div></div>';
+    el.querySelector('.body').appendChild(card);
+    const wrap=document.createElement('div');
+    wrap.className='progress';
+    wrap.innerHTML='<div class="pbar"><div class="pfill"></div></div><div class="ptext">连接 SPP 中 0%</div>';
+    el.querySelector('.body').appendChild(wrap);
+    const fill=wrap.querySelector('.pfill'), txt=wrap.querySelector('.ptext');
+    let p=0;
+    const timer=setInterval(()=>{
+      p+=Math.ceil(Math.random()*22);
+      if(p>=100){ p=100; clearInterval(timer); txt.textContent='传输完成 · 校验通过（约 25 秒）'; }
+      else txt.textContent='SPP 传输中 '+p+'% · 约 1–3 MB/s';
+      fill.style.width=p+'%';
+    },150);
+  }
+
+  document.addEventListener('keydown',e=>{
+    if(e.ctrlKey && e.key==='Enter'){
+      if(document.getElementById('longbox').classList.contains('on')) sendLong();
+      else sendText();
+    }
+  });
+</script>
+</body>
+</html>
