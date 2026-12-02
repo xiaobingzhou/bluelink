@@ -2,6 +2,13 @@
 
 Win / UOS / Android 手机 / Android 平板四台设备，只用蓝牙互通文本和文件，不走局域网、不连外网。
 
+## 公网地址（PWA）
+
+- GitHub Pages：https://xiaobingzhou.github.io/bluelink/
+- 源码仓库：https://github.com/xiaobingzhou/bluelink ／ https://gitee.com/agent-ai/bluelink
+
+手机用任意网络打开该地址即可（首次加载后 PWA 离线可用），数据全程走蓝牙。
+
 ## 架构
 
 ```
