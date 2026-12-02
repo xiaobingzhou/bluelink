@@ -1,0 +1,55 @@
+name: Draft release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 已存在的 tag（例如 v0.4.0）
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Build PWA (relative base for standalone package)
+        working-directory: web
+        run: npm run build
+
+      - name: Package standalone frontend
+        run: |
+          mkdir -p release/bluelink_frontend
+          cp packaging/README.txt packaging/gen_certs.sh \
+             packaging/serve.js packaging/serve.py packaging/serve_http.ps1 \
+             packaging/start.bat packaging/start.sh release/bluelink_frontend/
+          cp -r web/dist release/bluelink_frontend/dist
+          (cd release && zip -r "../bluelink-frontend-${TAG}.zip" bluelink_frontend)
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" "bluelink-frontend-${TAG}.zip" \
+            --title "BlueLink ${TAG}" \
+            --generate-notes \
+            --draft
