@@ -2,7 +2,7 @@ BlueLink 网页端（开发预览包）
 ================================
 
 注意：正常使用不需要这个包，它也不再随 Release 发布。
-完整功能请下载 Release 里的 bluelink-center-<版本>-windows-x64.zip：
+完整功能请下载 Release 里的 bluelink-<版本>-windows-x64.zip：
 那个包自带 Python 运行时，双击 start.bat 就能启动蓝牙中心 + 本机控制台。
 
 本包仅用于开发时单独预览页面、或部署纯静态 PWA；

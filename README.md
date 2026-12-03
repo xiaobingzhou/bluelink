@@ -12,7 +12,7 @@ Win / Linux / Android 手机 / Android 平板四台设备，只用蓝牙互通�
 ## 下载即用（Windows 中心）
 
 从 [Releases](https://github.com/xiaobingzhou/bluelink/releases/latest) 下载
-`bluelink-center-<版本>-windows-x64.zip`，解压到可写目录，双击 `start.bat`。
+`bluelink-<版本>-windows-x64.zip`，解压到可写目录，双击 `start.bat`。
 
 - 自带 CPython 3.12 + WinRT + cryptography，**不需要安装 Python / Node.js**，也不需要联网。
 - 首次启动自动生成自签 HTTPS 证书；Windows 防火墙提示时允许「专用网络」。

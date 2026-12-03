@@ -44,15 +44,18 @@ jobs:
         run: |
           python3 packaging/build_center.py \
             --tag "$TAG" \
-            --out "bluelink-center-${TAG}-windows-x64.zip"
+            --out "bluelink-${TAG}-windows-x64.zip"
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ASSET="bluelink-center-${TAG}-windows-x64.zip"
+          ASSET="bluelink-${TAG}-windows-x64.zip"
+          LEGACY="bluelink-center-${TAG}-windows-x64.zip"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$ASSET" --clobber
+            # v0.4.2 起资产改名，清掉同 tag 下的旧名字
+            gh release delete-asset "$TAG" "$LEGACY" -y || true
           elif [ "${{ github.event_name }}" = "push" ] || [ "${{ inputs.publish }}" = "true" ]; then
             gh release create "$TAG" "$ASSET" \
               --title "BlueLink ${TAG}" \
