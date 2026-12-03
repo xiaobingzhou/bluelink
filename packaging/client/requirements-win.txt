@@ -1,0 +1,9 @@
+# Windows x64 客户端包运行时依赖（与 server/win/uv.lock 对齐）
+# winrt 投影包的版本带 epoch 4!，pin 时必须保留。
+winrt-runtime==4.2.1
+winrt-windows-devices-bluetooth==4!10.0.28000.2957
+winrt-windows-devices-bluetooth-genericattributeprofile==4!10.0.28000.2957
+winrt-windows-foundation==4!10.0.28000.2957
+winrt-windows-foundation-collections==4!10.0.28000.2957
+winrt-windows-storage-streams==4!10.0.28000.2957
+typing-extensions==4.16.0

@@ -1,0 +1,3 @@
+# Linux GUI 客户端依赖
+# 系统包：sudo apt install python3-tk
+dbus-fast==5.2.0

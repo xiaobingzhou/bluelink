@@ -26,11 +26,11 @@ RUN if [ -n "$APT_MIRROR" ] && [ -f /etc/apt/sources.list.d/debian.sources ]; th
     && rm -rf /var/lib/apt/lists/*
 
 ARG PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
-RUN pip install --no-cache-dir -i "$PIP_INDEX_URL" dbus-fast==5.2.0
+RUN pip install --no-cache-dir -i "$PIP_INDEX_URL" dbus-fast==5.2.0 cryptography==51.0.0
 
 WORKDIR /app
 COPY . /app
 
 # dbus-run-session 启动私有会话总线，测试脚本在里面扮演 org.bluez。
 # 先跑 GATT 回环，再跑与平台无关的帧/blob 单元测试。
-CMD ["sh", "-c", "dbus-run-session -- python docker/linux-test/test_linux_bluez.py && python center/test_frame.py && python center/test_blob.py"]
+CMD ["sh", "-c", "dbus-run-session -- python docker/linux-test/test_linux_bluez.py && python server/win/test_frame.py && python server/win/test_blob.py && python tests/conformance/test_protocol.py && python tests/conformance/test_multiclient_sim.py"]

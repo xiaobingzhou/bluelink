@@ -91,4 +91,4 @@ Linux 版必须能与**未修改的** BlueSend Windows 端和手机网页端互�
 - GATT 服务端与消息分发：`core/server.py`
 - 输入注入：`core/text_input.py`
 - 剪贴板：`core/clipboard.py`
-- 网页客户端（Web Bluetooth）：`web/src/logic/ble-client.js`
+- 网页客户端（Web Bluetooth）：`client/web/src/ble-client.js`

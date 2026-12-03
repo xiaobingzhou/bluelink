@@ -1,7 +1,0 @@
-# Linux 中心（BlueZ D-Bus）依赖
-#
-# Debian/Ubuntu 还需要系统包：bluez、dbus
-#   sudo apt install bluez dbus
-#
-# 注册 GATT/广播通常需要 root 或 CAP_NET_ADMIN；测试用私有 D-Bus 时不需要。
-dbus-fast==5.2.0

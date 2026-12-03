@@ -101,7 +101,7 @@
 | `type` | string | 消息类型（见第 8 节） |
 | `id` | string | 全局消息 UUID，用于回执与去重 |
 | `src` | string | 来源设备 ID；中心的 ID 固定为 `center` |
-| `dst` | string | `*` = 广播；具体设备 ID = 定向；`center` = 只给中心 |
+| `dst` | string | `*` = 广播（所有设备可见）；具体 `dev_id` = 定向（只有目标设备处理）；`center` = 只给服务端 |
 | `ts` | int | 毫秒时间戳 |
 | `data` | object | 类型相关数据 |
 
@@ -226,9 +226,9 @@ Web Bluetooth 不支持 SPP，大文件须走原生通道。**这是方案 C 的
 ## 12. 转发规则（中心）
 
 - 收到消息 → 解析 `src` / `dst`。
-- `dst = *`：通知给**除 `src` 对应的连接外**的所有已连接客户端。
-- `dst = 具体设备 ID`：只通知该设备；不在线回 `error(1006)`。
-- `dst = center`：中心自己处理，不转发。
+- `dst = *`：广播。所有客户端都收到；BlueZ 无法按连接排除，客户端按 `src == 自己` 丢弃回环。
+- `dst = 具体 dev_id`：定向。物理上仍广播给所有订阅者，客户端按 `dst` 过滤，只有目标处理。
+- `dst = center`：服务端自己处理，不转发。
 - 中心自己产生的消息：`src = center`，按 `dst` 规则广播或定向。
 - **去重**：按 `id` 缓存最近 N 条（如 256），重复消息不二次转发。
 
@@ -332,8 +332,8 @@ Web Bluetooth 不支持 SPP，大文件须走原生通道。**这是方案 C 的
 
 - blob 通道：`blob_begin/part/ack/done`，`kind` 区分 text/file，base64 分片。
 - 断点续传：`blob_ack` 缺失片补发；SHA256 校验。
-- 文件落盘：中心收到写 `center/inbox/`，客户端收到触发浏览器下载。
-- 中心发文件：先写 `center/outbox/`，设备连上后按 `dev_id` 补发未送达文件；
+- 文件落盘：中心收到写 `server/win/inbox/`，客户端收到触发浏览器下载。
+- 中心发文件：先写 `server/win/outbox/`，设备连上后按 `dev_id` 补发未送达文件；
   不按时间过期，总量上限 200MB，控制台可重发/删除。
 - 软上限 20 MB（`error 1008`）。
 - 验收：5 MB 文件断网 10 秒后恢复，补片完成且校验通过。

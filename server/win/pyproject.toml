@@ -1,0 +1,24 @@
+[project]
+name = "bluelink-server-win"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "bing", email = "279414377@qq.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "winrt-runtime>=3.2",
+    "winrt-windows-devices-bluetooth>=3.2",
+    "winrt-windows-devices-bluetooth-advertisement>=3.2",
+    "winrt-windows-devices-bluetooth-genericattributeprofile>=3.2",
+    "winrt-windows-foundation>=3.2",
+    "winrt-windows-storage-streams>=3.2",
+]
+
+[project.scripts]
+server = "server:main"
+
+[build-system]
+requires = ["uv_build>=0.12.5,<0.13.0"]
+build-backend = "uv_build"

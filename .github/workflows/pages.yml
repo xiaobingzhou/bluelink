@@ -24,21 +24,21 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: web/package-lock.json
+          cache-dependency-path: client/web/package-lock.json
 
       - name: Install dependencies
-        working-directory: web
+        working-directory: client/web
         run: npm ci
 
       - name: Build PWA (base=/bluelink/)
-        working-directory: web
+        working-directory: client/web
         env:
           GITHUB_PAGES: '1'
         run: npm run build
 
       - uses: actions/upload-pages-artifact@v5
         with:
-          path: web/dist
+          path: client/web/dist
 
   deploy:
     needs: build

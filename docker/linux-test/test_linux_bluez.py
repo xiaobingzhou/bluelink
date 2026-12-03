@@ -27,15 +27,15 @@ import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO / "protocol"))
-sys.path.insert(0, str(REPO / "center"))
-sys.path.insert(0, str(REPO / "linux_center"))
+sys.path.insert(0, str(REPO / "shared"))
+sys.path.insert(0, str(REPO / "server" / "shared"))
+sys.path.insert(0, str(REPO / "server" / "linux"))
 
 from frame import HEADER, encode as frame_encode  # noqa: E402
 from protocol import (  # noqa: E402
     PROTOCOL_VERSION, SERVICE_UUID, UPLINK_UUID, DOWNLINK_UUID,
 )
-import server_bluez as srv  # noqa: E402
+import server as srv  # noqa: E402
 
 from dbus_fast import BusType, Message, MessageType, NameFlag, Variant  # noqa: E402
 from dbus_fast.aio import MessageBus  # noqa: E402
@@ -118,7 +118,7 @@ def start_server(log_path: Path) -> subprocess.Popen:
     env["BLUELINK_ADAPTER"] = ADAPTER
     log = log_path.open("wb")
     return subprocess.Popen(
-        [sys.executable, str(REPO / "linux_center" / "server_bluez.py")],
+        [sys.executable, str(REPO / "server" / "linux" / "server.py")],
         stdout=log, stderr=subprocess.STDOUT, env=env,
     )
 
@@ -256,7 +256,7 @@ async def test_roundtrip(bus: MessageBus):
 
     ack = await collector
     assert ack["type"] == MSG.HELLO_ACK, ack
-    assert ack["dst"] == DEVICE, ack
+    assert ack["dst"] == "test-dev", ack
     assert ack["data"]["ver"] == PROTOCOL_VERSION, ack
     assert ack["data"]["dev_id"] == "center", ack
     print(f"PASS HELLO 上行 → HELLO_ACK 下行：dst={ack['dst']}")
@@ -289,7 +289,7 @@ async def test_missing_bluez():
         out = Path(fh.name)
     try:
         proc = subprocess.run(
-            [sys.executable, str(REPO / "linux_center" / "server_bluez.py")],
+            [sys.executable, str(REPO / "server" / "linux" / "server.py")],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, timeout=15,
         )
         text = proc.stdout.decode("utf-8", errors="replace")
