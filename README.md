@@ -9,6 +9,19 @@ Win / Linux / Android 手机 / Android 平板四台设备，只用蓝牙互通�
 
 手机用任意网络打开该地址即可（首次加载后 PWA 离线可用），数据全程走蓝牙。
 
+## 下载即用（Windows 中心）
+
+从 [Releases](https://github.com/xiaobingzhou/bluelink/releases/latest) 下载
+`bluelink-center-<版本>-windows-x64.zip`，解压到可写目录，双击 `start.bat`。
+
+- 自带 CPython 3.12 + WinRT + cryptography，**不需要安装 Python / Node.js**，也不需要联网。
+- 首次启动自动生成自签 HTTPS 证书；Windows 防火墙提示时允许「专用网络」。
+- 自动打开本机控制台 `https://localhost:9443/console`，顶部显示手机访问地址。
+- 手机与电脑同一 Wi-Fi 仅用于加载页面；文本和文件全程走蓝牙。
+- 收件在 `center\inbox`（不过期），待发在 `center\outbox`（上限 200MB，连上自动补发）。
+
+> 独立前端 zip 不再随 Release 发布：中心包已包含 `web/dist`，公网 PWA 由 GitHub Pages 提供。
+
 ## 架构（单端口）
 
 ```
@@ -37,6 +50,7 @@ BLE 单适配器无法自连，所以本机不走 Web Bluetooth，改走同端�
 | `web/` | PWA 网页客户端（Vite + vite-plugin-pwa） | ✅ 构建通过 |
 | `android_app/` | Android SPP 大文件 App 源码 | ⚠️ 未编译（无 SDK） |
 | `linux_center/` | Linux BlueZ 服务端骨架 | ⚠️ 未实测（无 Linux） |
+| `packaging/` | 发布打包：Windows 中心免安装包构建脚本、前端预览脚本 | ✅ 构建通过 |
 
 ## 已验证（本机 Win）
 
@@ -50,8 +64,12 @@ BLE 单适配器无法自连，所以本机不走 Web Bluetooth，改走同端�
 8. **收文件落盘**：手机来件自动保存到 `center/inbox/`，控制台显示绝对路径并可打开文件夹，不重复下载
 9. **outbox 持久化**：重启中心后待发送文件仍在；按 `dev_id` 记录送达，重连不重复
 10. **PWA 构建**：`web/npm run build` 生成 sw.js + manifest
+11. **Windows 中心包**：自带 CPython 3.12.10 + WinRT + cryptography，
+    解压双击 `start.bat` 即可启动（console 200、本机 API 200、伪造 Origin 403、BLE 广播正常）
 
-## 如何运行（Win 中心）
+## 从源码运行（Windows 中心，开发用）
+
+普通用户直接用上面的免安装包；下面是改代码时的跑法（需要 Python 3.12 + uv）。
 
 ```bash
 cd center
@@ -98,8 +116,9 @@ npm run dev        # HTTPS 开发服务器 8443（自签证书）
 npm run build      # 产出 dist/，含 PWA
 ```
 
-**独立前端包（可选）**：`../bluelink-frontend-v0.3.0.zip` 仍保留，用于在没有中心时预览页面或单独部署静态站点；
-正常收发不需要它，且它不包含本机控制台与发文件接口。
+**独立前端包**：不再随 Release 发布；仓库里的 `packaging/` 只用于开发预览。
+手机页面由中心进程在 9443 提供，公网 PWA 由 GitHub Pages 提供；
+独立前端包需要机器上已安装 Python 或 Node.js，证书不能代替运行时。
 
 **浏览器要求**：Android 用 Chrome（推荐），部分厂商浏览器和 Edge 移动版没有 Web Bluetooth；
 iPhone/iPad 需用 Bluefy；Linux Chrome 需先在 `chrome://flags/#enable-web-bluetooth` 开启。
@@ -125,7 +144,8 @@ iPhone/iPad 需用 Bluefy；Linux Chrome 需先在 `chrome://flags/#enable-web-b
 
 ## 真机验证清单（发布门槛）
 
-1. 启动中心：`cd center && uv run python server.py`，日志出现 BLE 广播与 `https://localhost:9443/console`
+1. 启动中心：发布包双击 `start.bat`，或源码 `cd center && uv run python server.py`；
+   日志出现 BLE 广播与 `https://localhost:9443/console`
 2. 本机打开 `https://localhost:9443/console`，信任证书；确认显示「BLE 广播中 · 在线 0 台」和手机地址
 3. 手机 Chrome 打开控制台显示的地址 → 信任自签证书 → 「连接中心」选择电脑；控制台变为「在线 1 台」
 4. 手机发文本 / 文件 → 控制台先显示「接收中 x%」，完成后出现文件卡片；卡片显示

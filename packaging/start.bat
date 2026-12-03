@@ -52,9 +52,11 @@ goto :end
 :run_ps
 echo.
 echo [WARN] Neither Python nor Node.js found.
-echo [WARN] Falling back to HTTP mode: localhost preview only.
-echo [WARN] Web Bluetooth on phones needs HTTPS and will NOT work here.
-echo [WARN] Install Python 3 (recommended) or Node.js for full function.
+echo [WARN] This is the FRONTEND-ONLY preview package: it needs one of them
+echo [WARN] to serve the page over HTTPS.
+echo [WARN] For the full app (Bluetooth + local console, no install), download:
+echo [WARN]   bluelink-center-^<version^>-windows-x64.zip
+echo [WARN] Falling back to HTTP mode: localhost preview only, no Web Bluetooth.
 echo.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0serve_http.ps1" %*
 

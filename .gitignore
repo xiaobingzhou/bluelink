@@ -18,3 +18,4 @@ outbox/
 
 # 打包产物
 *.zip
+build/

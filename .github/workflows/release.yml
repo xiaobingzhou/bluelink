@@ -1,4 +1,4 @@
-name: Draft release
+name: Release
 
 on:
   push:
@@ -6,8 +6,12 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 已存在的 tag（例如 v0.4.0）
+        description: 已存在的 tag（例如 v0.4.1）
         required: true
+      publish:
+        description: 发布（取消草稿）
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -32,24 +36,34 @@ jobs:
         working-directory: web
         run: npm ci
 
-      - name: Build PWA (relative base for standalone package)
+      - name: Build PWA
         working-directory: web
         run: npm run build
 
-      - name: Package standalone frontend
+      - name: Build Windows center package
         run: |
-          mkdir -p release/bluelink_frontend
-          cp packaging/README.txt packaging/gen_certs.sh \
-             packaging/serve.js packaging/serve.py packaging/serve_http.ps1 \
-             packaging/start.bat packaging/start.sh release/bluelink_frontend/
-          cp -r web/dist release/bluelink_frontend/dist
-          (cd release && zip -r "../bluelink-frontend-${TAG}.zip" bluelink_frontend)
+          python3 packaging/build_center.py \
+            --tag "$TAG" \
+            --out "bluelink-center-${TAG}-windows-x64.zip"
 
-      - name: Create draft release
+      - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$TAG" "bluelink-frontend-${TAG}.zip" \
-            --title "BlueLink ${TAG}" \
-            --generate-notes \
-            --draft
+          ASSET="bluelink-center-${TAG}-windows-x64.zip"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ASSET" --clobber
+          elif [ "${{ github.event_name }}" = "push" ] || [ "${{ inputs.publish }}" = "true" ]; then
+            gh release create "$TAG" "$ASSET" \
+              --title "BlueLink ${TAG}" \
+              --generate-notes \
+              --latest
+          else
+            gh release create "$TAG" "$ASSET" \
+              --title "BlueLink ${TAG}" \
+              --generate-notes \
+              --draft
+          fi
+          if [ "${{ inputs.publish }}" = "true" ]; then
+            gh release edit "$TAG" --draft=false --latest
+          fi
