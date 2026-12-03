@@ -189,3 +189,4 @@ iPhone/iPad 需用 Bluefy；Linux Chrome 需先在 `chrome://flags/#enable-web-b
 
 - 技术规格与实施计划：`docs/tech-spec.md`
 - 协议冻结版：`docs/protocol.md`
+- 开发交接（2026-12-03，v0.4.2 之后）：`docs/handoff-2026-12-03.md`
