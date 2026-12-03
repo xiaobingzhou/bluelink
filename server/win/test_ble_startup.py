@@ -9,6 +9,7 @@
 运行（在 server/win/ 目录）：
     uv run python test_ble_startup.py
 
+测试使用独立命名 mutex（BLUELINK_MUTEX），可以和正在运行的真实中心并存。
 测试文件不会进发布包（build_server.py 只复制运行所需文件）。
 """
 
@@ -145,6 +146,7 @@ def wait_ready(proc: subprocess.Popen, port: int, timeout: float = 20.0) -> dict
 def start_child(mode: str, port: int) -> subprocess.Popen:
     env = os.environ.copy()
     env["PYTHONIOENCODING"] = "utf-8"
+    env["BLUELINK_MUTEX"] = "Local\\BlueLinkCenterTest"
     return subprocess.Popen(
         [sys.executable, str(Path(__file__).resolve()), "--serve", mode, "--port", str(port)],
         cwd=str(CENTER),

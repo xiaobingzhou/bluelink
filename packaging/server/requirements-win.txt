@@ -12,6 +12,10 @@ winrt-windows-storage-streams==4!10.0.28000.2957
 winrt-windows-devices-radios==4!10.0.28000.2957
 typing-extensions==4.16.0
 
+# 控制台首次连接引导的二维码（纯 Python，无 Pillow 依赖）
+qrcode==8.2
+colorama==0.4.6
+
 # 仅用于首次运行 gen_certs.py 生成自签 HTTPS 证书
 cryptography==51.0.0
 cffi==2.1.1

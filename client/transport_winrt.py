@@ -1,15 +1,21 @@
 """Windows 客户端传输层：WinRT BLE central。
 
 只实现 Transport 接口，不参与协议处理。连接目标填服务端的 48 位蓝牙地址
-（十六进制，如 001A7DDA7111），不扫描、不需要管理员/位置权限。
+（十六进制，如 001A7DDA7111）。discover() 用 active scan 找 BlueLink 服务，
+手动填 MAC 仍是扫描不可用时的兜底。
 """
 
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Callable
 
 from winrt.windows.devices.bluetooth import BluetoothLEDevice
+from winrt.windows.devices.bluetooth.advertisement import (
+    BluetoothLEAdvertisementWatcher,
+    BluetoothLEScanningMode,
+)
 from winrt.windows.devices.bluetooth.genericattributeprofile import (
     GattClientCharacteristicConfigurationDescriptorValue,
     GattCommunicationStatus,
@@ -17,7 +23,107 @@ from winrt.windows.devices.bluetooth.genericattributeprofile import (
 )
 from winrt.windows.storage.streams import DataWriter
 
-from protocol import DOWNLINK_UUID, SERVICE_UUID, UPLINK_UUID
+from protocol import (
+    DOWNLINK_UUID, SERVICE_UUID, UPLINK_UUID, parse_short_name,
+)
+
+SERVICE_UUID_TEXT = str(SERVICE_UUID).lower()
+SERVICE_UUID_LE = SERVICE_UUID.bytes_le
+
+
+def format_address(value: int) -> str:
+    text = f"{int(value) & 0xFFFFFFFFFFFF:012X}"
+    return ":".join(text[i:i + 2] for i in range(0, 12, 2))
+
+
+def _service_data(adv) -> bytes:
+    """把广播里的 Service Data 段拼起来，用于读取 BL-xxxx 短名。"""
+    chunks: list[bytes] = []
+    try:
+        sections = adv.data_sections
+    except Exception:
+        return b""
+    for section in sections:
+        try:
+            if int(section.data_type) not in (0x16, 0x21):
+                continue
+            raw = bytes(section.data)
+        except Exception:
+            continue
+        if len(raw) >= 16 and raw[:16] == SERVICE_UUID_LE:
+            raw = raw[16:]
+        chunks.append(raw)
+    return b"".join(chunks)
+
+
+def _is_bluelink(adv) -> bool:
+    try:
+        for uuid in adv.service_uuids:
+            if str(uuid).lower() == SERVICE_UUID_TEXT:
+                return True
+    except Exception:
+        pass
+    return False
+
+
+async def scan_servers(timeout: float = 8.0) -> list[dict]:
+    """active scan 一段时间，返回 [{address,name,short_name,rssi}]。"""
+    watcher = BluetoothLEAdvertisementWatcher()
+    watcher.scanning_mode = BluetoothLEScanningMode.ACTIVE
+    found: dict[str, dict] = {}
+
+    def on_received(sender, args) -> None:
+        try:
+            adv = args.advertisement
+            name = str(adv.local_name or "")
+            short = parse_short_name(_service_data(adv))
+            if not (_is_bluelink(adv) or short or name.upper().startswith("BL-")):
+                return
+            address = format_address(args.bluetooth_address)
+            item = found.setdefault(address, {
+                "address": address, "name": "", "short_name": "", "rssi": -127,
+            })
+            if name:
+                item["name"] = name
+            if short:
+                item["short_name"] = short
+            rssi = getattr(args, "raw_signal_strength_in_dbm", None)
+            if rssi is not None:
+                item["rssi"] = max(int(rssi), item["rssi"])
+            item["last_seen"] = time.time()
+        except Exception:
+            pass
+
+    token = watcher.add_received(on_received)
+    try:
+        watcher.start()
+    except Exception as exc:
+        watcher.remove_received(token)
+        raise ConnectionError(
+            "无法启动蓝牙扫描：请确认系统蓝牙已打开；"
+            "仍可手动填写服务端蓝牙地址。"
+        ) from exc
+    try:
+        await asyncio.sleep(0.25)
+        # 4 = BluetoothLEAdvertisementWatcherStatus.ABORTED（蓝牙关闭/权限/驱动异常）
+        if int(watcher.status) == 4:
+            raise ConnectionError(
+                "蓝牙扫描被系统中止：请检查蓝牙开关；"
+                "如果系统关闭了位置权限，请在 设置 → 隐私 → 位置 中允许桌面应用。"
+            )
+        await asyncio.sleep(max(0.75, float(timeout) - 0.25))
+        if int(watcher.status) == 4:
+            raise ConnectionError("蓝牙扫描被系统中止：请检查蓝牙开关/位置权限。")
+    finally:
+        try:
+            watcher.stop()
+        except Exception:
+            pass
+        try:
+            watcher.remove_received(token)
+        except Exception:
+            pass
+    return sorted(found.values(), key=lambda x: (-int(x.get("rssi", -127)), x["address"]))
 
 
 def to_buffer(data: bytes):
@@ -40,6 +146,9 @@ class WinRTTransport:
 
     def on_frame(self, callback: Callable[[bytes], None]) -> None:
         self._callback = callback
+
+    async def discover(self, timeout: float = 8.0) -> list[dict]:
+        return await scan_servers(timeout)
 
     async def connect(self, target: str) -> None:
         address = int(target.replace(":", "").replace("-", "").strip(), 16)

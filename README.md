@@ -16,19 +16,22 @@ Win / Linux / Android 手机 / Android 平板四台设备，只用蓝牙互通�
 
 - 自带 CPython 3.12 + WinRT + cryptography，**不需要安装 Python / Node.js**，也不需要联网。
 - 首次启动自动生成自签 HTTPS 证书；Windows 防火墙提示时允许「专用网络」。
-- 自动打开本机控制台 `https://localhost:9443/console`，顶部显示手机访问地址。
+- 自动打开本机控制台 `https://localhost:9443/console`：显示手机地址、二维码、三步连接引导、短名与蓝牙地址。
 - 手机与电脑同一 Wi-Fi 仅用于加载页面；文本和文件全程走蓝牙。
-- 收件在 `server\win\inbox`（不过期），待发在 `server\win\outbox`（上限 200MB，连上自动补发）。
+- 收件在 `server\inbox`（不过期），待发在 `server\outbox`（上限 200MB，连上自动补发）。
+- 首次发文件前先让手机连接一次（服务端按已知设备入队）；纯文本可先发，连接后补历史。
 - 中心电脑的蓝牙适配器需要支持 **BLE 4.0+ 外设（广播）角色**；部分台式机 USB 蓝牙棒只支持中心角色。
 - BLE 广播失败时中心不会退出：本机控制台仍可打开，并显示具体原因和排错步骤。
+- 启动前自检：`start.bat --doctor` 或 `runtime\python.exe server\server.py --doctor`。
 
 > 独立前端 zip 不再随 Release 发布：中心包已包含 `client/web/dist`，公网 PWA 由 GitHub Pages 提供。
 
 ### Windows GUI 客户端（免证书）
 
 下载 `bluelink-client-<版本>-windows-x64.zip`，解压双击 `start.bat`：原生窗口，
-不需要管理员/Python/Node/HTTPS 证书。在窗口里填服务端蓝牙 MAC 后连接。
-收件自动保存到 `client/inbox/`。配置见 `client/config.json`。
+不需要管理员/Python/Node/HTTPS 证书。点「扫描」选择附近的服务端（也可手填蓝牙 MAC），
+选中后会记住上次服务端。收件自动保存到 `client/inbox/`。配置见 `client/config.json`。
+启动前自检：`runtime\python.exe client\client.py --doctor`。
 
 ### Linux GUI 客户端
 
@@ -45,16 +48,18 @@ cd client && ./start.sh
 
 ```
 Server（Win 或 Linux，同一时刻一台）
-├── BLE GATT 服务端：文本 + ≤20MB 文件（共用 server/shared/dispatcher.py）
+├── BLE GATT 服务端：文本 + ≤20MB 文件（共用 server/shared/hub.py）
 ├── HTTPS :9443：PWA（手机/平板）+ 本机控制台 + 本机 API
-└── inbox/outbox
+├── 身份/名册/投递游标/回执/文件作业（协议 v2）
+└── inbox/outbox/transfers
 
-Client（三种形态，同一套协议）
+Client（三种形态，同一套协议 v2）
 ├── Windows 原生 GUI：WinRT + tkinter，解压即用，不需要证书/管理员
 ├── Linux  原生 GUI：BlueZ D-Bus + tkinter，不需要浏览器
 └── PWA：手机/平板浏览器，从 Server 的 HTTPS 加载
 
-任意 Client 都可发给「所有人」（广播合并）或指定 dev_id（定向隔离）。
+任意 Client 都可发给「所有人」（广播）或指定 client_id（私聊）。
+消息有 排队→已收→已送达 状态；文件有进度/取消/断点续传。
 数据全程走 BLE；Wi-Fi 只用于加载 PWA 页面。
 ```
 
@@ -62,8 +67,9 @@ Client（三种形态，同一套协议）
 
 文件流向：
 
-- **手机 → 中心**：BLE 收齐后自动保存到 `server/win/inbox/`，不清理、不过期；控制台只显示绝对路径并可直接打开文件夹，不再重复“下载”。
-- **中心 → 手机**：本机上传先保存到 `server/win/outbox/`，设备连上后按 `dev_id` 自动补发未送达文件；不按时间过期，总量上限 200MB，控制台可删除/重发。
+- **设备 → 服务端**：文件按作业分片上传，校验后保存到服务端 `inbox/`，不清理、不过期。
+- **服务端 → 设备**：控制台上传先落盘，按目标 `client_id` 建下行作业；设备连上后自动续传，总量上限 200MB。
+- 文本与文件都存储转发：离线目标重连后回放，发送方看到 accepted/delivered 状态。
 
 BLE 单适配器无法自连，所以本机不走 Web Bluetooth，改走同端口的本机 HTTP 接口；
 数据仍然只经过蓝牙，HTTPS 只用于加载页面和本机操作。
@@ -72,39 +78,32 @@ BLE 单适配器无法自连，所以本机不走 Web Bluetooth，改走同端�
 
 | 路径 | 内容 | 本机验证状态 |
 |---|---|---|
-| `shared/` | 协议常量、消息模型、帧编解码、blob、证书生成（四端共用） | ✅ |
-| `server/shared/` | 服务端协议分发器 dispatcher + outbox（两个 Server 共用） | ✅ |
-| `server/win/` | Win Server（WinRT GATT + HTTPS + SPP）+ 单元测试 | ✅ 已跑通 |
+| `shared/` | 协议常量、消息/名册/作业模型、帧编解码、证书生成（四端共用） | ✅ |
+| `server/shared/` | v2 服务端中枢 `hub.py`（身份/名册/队列/回执/作业/历史） | ✅ |
+| `server/win/` | Win Server（WinRT GATT + HTTPS + SPP） | ✅ 已跑通 |
 | `server/linux/` | Linux Server（BlueZ GATT + HTTPS + inbox/outbox） | ✅ 假 D-Bus 通过；⚠️ 真实适配器待测 |
-| `client/` | GUI 客户端核心 + WinRT/BlueZ 传输层 + tkinter UI | ⚠️ 真机待测 |
+| `client/` | GUI 客户端核心 + WinRT/BlueZ 传输层 + tkinter UI | ✅ 模拟通过；⚠️ 真机待测 |
 | `client/web/` | PWA 网页客户端（Vite + vite-plugin-pwa） | ✅ 构建通过 |
 | `android_app/` | Android SPP 大文件 App 源码 | ⚠️ 未编译（无 SDK） |
 | `packaging/` | build_server.py / build_client.py + 包内模板 | ✅ 构建通过 |
-| `tests/conformance/` | 传输无关的协议一致性场景集 | ✅ |
+| `tests/conformance/` | v2 服务端/客户端一致性场景集 | ✅ |
 
 ## 已验证（本机 Win）
 
 1. **P0 普通权限 BLE 广播**：`server/win/p0_verify.py` PASS（无需管理员、不装软件）
 2. **P0 自连不可行**：`server/win/p0_selfscan.py` 扫描不到自身广播 → 采用本机接口
 3. **帧编解码/多端隔离**：`server/win/test_frame.py` 全过（不同设备 msg_id 都从 0 开始不串）
-4. **blob 分片/校验/续传/上限**：`server/win/test_blob.py` 全过
-5. **单端口 HTTPS**：本机控制台 `/console`、手机 PWA `/`、PWA 入口 `/app` 同一端口
-6. **本机接口 ACL**：非本机来源与非法 Origin 返回 403；curl 本机请求正常
-7. **本机发文本/文件**：文本入历史并广播；文件先入 `server/win/outbox/`，无设备也返回 202，连接后自动补发
-8. **收文件落盘**：手机来件自动保存到 `server/win/inbox/`，控制台显示绝对路径并可打开文件夹，不重复下载
-9. **outbox 持久化**：重启中心后待发送文件仍在；按 `dev_id` 记录送达，重连不重复
+4. **协议 v2 服务端中枢**：`tests/conformance/test_v2_hub.py` 覆盖身份/名册/广播/定向/回执/离线回放/认证/版本/文件作业
+5. **协议 v2 客户端 core**：`tests/conformance/test_v2_client.py` 覆盖 hello/roster/文本回执/文件收发
+6. **单端口 HTTPS**：本机控制台 `/console`、手机 PWA `/`、PWA 入口 `/app` 同一端口
+7. **本机接口 ACL**：非本机来源与非法 Origin 返回 403；curl 本机请求正常
+8. **本机发文本/文件**：文本经中枢入历史并广播；文件进入传输作业，无设备也排队
+9. **收文件落盘**：来件校验后保存到服务端 inbox；客户端保存到本地 inbox
 10. **PWA 构建**：`client/web/npm run build` 生成 sw.js + manifest
-11. **Windows 中心包**：自带 CPython 3.12.10 + WinRT + cryptography，
-    解压双击 `start.bat` 即可启动（console 200、本机 API 200、伪造 Origin 403、BLE 广播正常）
-12. **假 GATT 自测**：`server/win/test_ble_startup.py` 不需要真实蓝牙，覆盖 WinError 316、
-    预检失败、广播成功、单实例四种情况，全部通过
-13. **Linux 假 BlueZ 自测**：Docker 容器 + 私有 D-Bus + 假 `org.bluez`，验证 GATT 注册、
-    广播 UUID、StartNotify/WriteValue、HELLO→HELLO_ACK、缺少 BlueZ 时中文报错；
-    容器内同时跑帧/blob 单元测试与 Windows 包交叉构建
-14. **多客户端端到端模拟**：`tests/conformance/test_multiclient_sim.py` 用内存 transport
-    模拟 3 个客户端，同时覆盖 WinRT 式按设备定向和 BlueZ 式广播两种下行模式，验证：
-    广播文本三方合并、定向文本只有目标收到、A→所有人的文件在服务端与 B/C 各落一份、
-    outbox 文件只有指定 dev_id 收到
+11. **Windows Server/Client 包**：自带 CPython 3.12.10 + 依赖，解压双击 `start.bat` 可启动/导入
+12. **假 GATT 自测**：`server/win/test_ble_startup.py` 覆盖 WinError 316、预检失败、广播成功、单实例
+13. **Linux 假 BlueZ 自测**：Docker 容器 + 私有 D-Bus + 假 `org.bluez`，验证 v2 HELLO/名册/文本投递、缺少 BlueZ 时中文报错
+14. **多客户端模拟**：`test_v2_hub.py` 内模拟两台设备，验证广播合并、定向投递、离线回放、文件存储转发
 
 ## Linux 模拟测试（Docker，不需要真实蓝牙）
 
@@ -121,9 +120,10 @@ Docker Desktop 的 Linux 虚拟机没有蓝牙硬件，测的是我们这一侧�
 普通用户直接用上面的免安装包；下面是改代码时的跑法（需要 Python 3.12 + uv）。
 
 ```bash
-cd center
+cd server/win
 uv run python server.py            # 默认 9443，自动探测 client/web/dist 与证书
 uv run python server.py --open     # 启动后自动打开本机控制台
+uv run python server.py --doctor   # 启动前自检（适配器/端口/证书/网页产物）
 ```
 
 启动后：
@@ -141,6 +141,7 @@ uv run python server.py --open     # 启动后自动打开本机控制台
 | `--static` | PWA 构建产物目录，默认自动探测 `client/web/dist` / `public/` / 同级 `bluelink_frontend/dist` |
 | `--cert` / `--key` | 指定 HTTPS 证书，默认自动探测 `client/web/certs` 等 |
 | `--open` | 启动后自动打开本机控制台 |
+| `--doctor` | 只做启动前自检（蓝牙外设角色、端口、证书、网页产物、二维码） |
 
 首次使用注意：
 

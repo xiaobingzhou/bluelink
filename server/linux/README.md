@@ -8,20 +8,19 @@
 
 - `GattManager1.RegisterApplication` 注册 GATT 树
 - `GattService1` + 两个 `GattCharacteristic1`（write / notify）
-- `LEAdvertisement1` 广播 BlueLink Service UUID
-- 上行 `WriteValue` → 帧重组 → `HELLO` / 文本处理
+- `LEAdvertisement1` 广播 BlueLink Service UUID + 短名 `BL-xxxx`
+- 上行 `WriteValue` → 帧重组 → v2 中枢（身份/名册/文本/文件/回执）
 - 下行 `StartNotify` 后通过 `PropertiesChanged(Value)` 发送分片帧
-- `HELLO` → `HELLO_ACK`、最近 10 条文本历史、3 秒心跳
-- 缺少 `org.bluez`/权限不足时打印中文提示并退出 1
+- 单端口 HTTPS：PWA + 本机控制台 + 本机 API，证书自动生成
+- `--doctor` 启动前自检（适配器/广播接口/证书/端口/网页产物）
 
-⚠️ 真实 BlueZ 适配器、真实手机连接尚未联调。
-⚠️ 文件传输（blob）、HTTPS 控制台、outbox 尚未实现；当前 Linux 中心只做文本/握手。
+⚠️ 真实 BlueZ 适配器、真实手机连接尚未联调（Docker 假 BlueZ 已覆盖协议/接口）。
 
 ## 依赖
 
 ```bash
 sudo apt install bluez dbus
-python3 -m pip install -r requirements.txt   # dbus-fast
+python3 -m pip install -r requirements.txt   # dbus-fast + cryptography + qrcode
 ```
 
 注册 GATT 和广播通常需要 **root 或 CAP_NET_ADMIN**。普通用户直连系统总线可能被 BlueZ 的 D-Bus policy 拒绝。
@@ -30,6 +29,8 @@ python3 -m pip install -r requirements.txt   # dbus-fast
 
 ```bash
 python3 server.py
+# 启动前自检：
+python3 server.py --doctor
 # 适配器不是 hci0 时：
 python3 server.py --adapter /org/bluez/hci1
 ```

@@ -6,3 +6,4 @@
 # 注册 GATT/广播通常需要 root 或 CAP_NET_ADMIN；测试用私有 D-Bus 时不需要。
 dbus-fast==5.2.0
 cryptography==51.0.0
+qrcode==8.2

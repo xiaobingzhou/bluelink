@@ -14,6 +14,7 @@ dependencies = [
     "winrt-windows-devices-bluetooth-genericattributeprofile>=3.2",
     "winrt-windows-foundation>=3.2",
     "winrt-windows-storage-streams>=3.2",
+    "qrcode>=8.2",
 ]
 
 [project.scripts]

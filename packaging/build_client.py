@@ -35,8 +35,10 @@ CLIENT = REPO / "client"
 SHARED = REPO / "shared"
 BUILD = REPO / "build"
 
-CLIENT_FILES = ("client.py", "core.py", "transport_winrt.py", "ui_tk.py")
-SHARED_FILES = ("protocol.py", "frame.py", "blob.py", "message.py")
+CLIENT_FILES = (
+    "client.py", "core.py", "transport_winrt.py", "transport_bluez.py", "ui_tk.py",
+)
+SHARED_FILES = ("protocol.py", "frame.py", "models.py")
 
 EMBED_URLS = (
     "https://registry.npmmirror.com/-/binary/python/{ver}/python-{ver}-embed-amd64.zip",
@@ -182,6 +184,20 @@ def check_package(root: Path) -> None:
     missing = [name for name in required if not (root / name).exists()]
     if missing:
         raise SystemExit("打包缺少文件：" + ", ".join(missing))
+
+    smoke = "import protocol, core, transport_winrt;print('import ok')"
+    env = os.environ.copy()
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    proc = subprocess.run(
+        [str(root / "runtime" / "python.exe"), "-c", smoke],
+        capture_output=True, text=True, timeout=90, env=env,
+    )
+    if proc.returncode != 0:
+        raise SystemExit(
+            "包内 Python import 失败：\n" + (proc.stdout or "") + (proc.stderr or "")
+        )
+    for cache in root.rglob("__pycache__"):
+        shutil.rmtree(cache, ignore_errors=True)
     bad: list[str] = []
     for path in root.rglob("*"):
         if path.suffix.lower() in FORBIDDEN_SUFFIXES:

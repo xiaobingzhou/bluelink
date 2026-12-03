@@ -6,7 +6,7 @@
       start.bat  gen_certs.py  README.txt  VERSION.txt
       runtime/            CPython embeddable + winrt + cryptography
       server/             server.py / spp_server.py / viewer.html
-      shared/             protocol.py / frame.py / blob.py / dispatcher.py / outbox.py
+      shared/             protocol.py / frame.py / models.py / hub.py
       web/dist/           PWA 构建产物
 
 用法（在仓库根目录）：
@@ -43,13 +43,13 @@ BUILD = REPO / "build"
 SHARED_PROTOCOL_FILES = (
     "protocol.py",
     "frame.py",
-    "blob.py",
-    "message.py",
+    "models.py",
 )
 # 服务端公共层
 SERVER_SHARED_FILES = (
-    "dispatcher.py",
-    "outbox.py",
+    "hub.py",
+    "guide.py",
+    "doctor.py",
 )
 # Win 服务端主程序
 SERVER_FILES = (
@@ -237,12 +237,32 @@ def check_package(root: Path) -> None:
         "runtime/Lib/site-packages/winrt/windows/devices/bluetooth/__init__.py",
         "server/server.py",
         "shared/protocol.py",
-        "shared/dispatcher.py",
+        "shared/hub.py",
+        "shared/guide.py",
+        "shared/doctor.py",
         "web/dist/index.html",
     )
     missing = [name for name in required if not (root / name).exists()]
     if missing:
         raise SystemExit("打包缺少文件：" + ", ".join(missing))
+
+    # 用包内 embeddable Python 做 import 冒烟：协议、中枢、二维码、doctor 必须都能加载。
+    smoke = (
+        "import protocol, hub, guide, doctor, qrcode;"
+        "print('import ok')"
+    )
+    env = os.environ.copy()
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    proc = subprocess.run(
+        [str(root / "runtime" / "python.exe"), "-c", smoke],
+        capture_output=True, text=True, timeout=90, env=env,
+    )
+    if proc.returncode != 0:
+        raise SystemExit(
+            "包内 Python import 失败：\n" + (proc.stdout or "") + (proc.stderr or "")
+        )
+    for cache in root.rglob("__pycache__"):
+        shutil.rmtree(cache, ignore_errors=True)
 
     bad: list[str] = []
     for path in root.rglob("*"):
@@ -277,6 +297,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", help="输出 zip 路径")
     parser.add_argument("--python-version", default="3.12.10", help="CPython 版本")
     parser.add_argument("--index-url", help="pip 索引（国内可用清华/阿里镜像）")
+    parser.add_argument("--stage", help="构建暂存目录（默认 build/stage/bluelink_server）")
     parser.add_argument("--force", action="store_true", help="忽略缓存重新下载")
     args = parser.parse_args(argv)
 
@@ -291,7 +312,7 @@ def main(argv: list[str] | None = None) -> int:
         BUILD / f"bluelink-{args.tag}-windows-x64.zip"
     )
 
-    stage = BUILD / "stage"
+    stage = Path(args.stage).resolve() if args.stage else BUILD / "stage"
     shutil.rmtree(stage, ignore_errors=True)
     root = stage / "bluelink_server"
     runtime = root / "runtime"

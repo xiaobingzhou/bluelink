@@ -41,6 +41,19 @@
   .linkbar.warn { background:rgba(245,158,11,.07); color:var(--warn); }
   .linkbar.warn .u { color:var(--warn); }
 
+  .guide { display:flex;gap:16px;align-items:flex-start;padding:14px 20px;background:var(--surface);
+    border-bottom:1px solid var(--border);flex-shrink:0; }
+  .guide[hidden] { display:none; }
+  .qrbox { width:136px;height:136px;background:#fff;border-radius:10px;padding:5px;flex-shrink:0; }
+  .qrbox[hidden] { display:none; }
+  .qrbox img { width:100%;height:100%;display:block; }
+  .guide .steps { flex:1;min-width:0;font-size:12.5px;line-height:1.75;color:var(--dim); }
+  .guide .gt { color:var(--text);font-weight:600;font-size:13px;margin-bottom:2px; }
+  .guide ol { margin:0 0 4px 18px; }
+  .guide li b { color:var(--primary2);font-weight:600; }
+  .guide .meta { font-size:11px;font-family:ui-monospace,Consolas,monospace;word-break:break-all; }
+  .guide .meta b { color:var(--text);font-weight:500; }
+
   .blewarn { background:rgba(239,68,68,.12); border-bottom:1px solid rgba(239,68,68,.45);
     color:#fca5a5; padding:10px 20px; font-size:12px; line-height:1.65;
     white-space:pre-wrap; flex-shrink:0; }
@@ -98,7 +111,8 @@
   .hint .warn { color:var(--warn); }
   @media(max-width:700px){ header{padding:10px 14px;} .linkbar{padding:6px 14px;} .messages{padding:14px;}
     .composer{padding:10px 14px calc(10px + env(safe-area-inset-bottom));} .sub{display:none;}
-    .blewarn{padding:9px 14px;} }
+    .blewarn{padding:9px 14px;} .guide{padding:12px 14px;gap:12px;}
+    .qrbox{width:104px;height:104px;} }
 </style>
 </head>
 <body>
@@ -106,6 +120,7 @@
   <div class="logo">📡</div>
   <div><div class="title">BlueLink 本机控制台</div><div class="sub">本机发送 → 中心队列 → 手机/平板连接后接收</div></div>
   <div class="status">
+    <button class="btn ghost" id="guideBtn" onclick="toggleGuide()">连接引导</button>
     <span class="dot" id="dot"></span>
     <span id="stxt">连接中…</span>
     <span class="pill" id="devs">在线 0 台</span>
@@ -119,6 +134,20 @@
   <span class="u" id="phoneUrl">检测中…</span>
   <button class="btn ghost" onclick="copyPhoneUrl()">复制</button>
   <span id="linkHint" style="margin-left:auto"></span>
+</div>
+
+<div class="guide" id="guide" hidden>
+  <div class="qrbox" id="qrbox"><img id="qr" alt="手机扫码打开 BlueLink"></div>
+  <div class="steps">
+    <div class="gt">手机首次连接</div>
+    <ol>
+      <li>手机和电脑连同一个 Wi-Fi。</li>
+      <li>扫码打开页面，点「高级 → 继续访问」信任自签证书。</li>
+      <li>点「连接中心」，在蓝牙列表里选本机：Linux 显示 <b id="guideShort">BL-xxxx</b>，
+        Windows 显示系统蓝牙名（默认 <b id="guideHost">…</b>）。</li>
+    </ol>
+    <div class="meta" id="guideMeta"></div>
+  </div>
 </div>
 
 <div class="messages" id="messages">
@@ -139,7 +168,7 @@
     <input type="file" id="fileInput" style="display:none" onchange="uploadFile(this.files[0])">
   </div>
   <div class="hint">
-    <span id="hint">文件先存到中心，设备连接后自动发送；不按时间过期</span>
+    <span id="hint">首次发文件前先让手机连接一次；之后按设备入队，不按时间过期</span>
     <span id="count">0 字</span>
   </div>
 </div>
@@ -152,6 +181,8 @@ let lastKey = '';
 let lastData = null;
 let phoneUrl = '';
 let noticeTimer = null;
+let guideOpen = null;
+let lastQrUrl = '';
 
 function toast(text, kind) {
   const el = $('notice');
@@ -186,6 +217,35 @@ function sortUrls(urls) {
     const ib = b.replace(/^https?:\/\//, '').split(':')[0];
     return rankIp(ia) - rankIp(ib);
   });
+}
+
+function renderGuide(d) {
+  const clients = d.clients || [];
+  const show = guideOpen === null ? clients.length === 0 : guideOpen;
+  $('guide').hidden = !show;
+  if (!show) return;
+  const s = d.server || {};
+  const urls = sortUrls((d.urls || {}).lan);
+  const url = urls[0] || '';
+  $('guideShort').textContent = s.short_name || 'BL-xxxx';
+  $('guideHost').textContent = s.hostname || '电脑名';
+  const bits = [];
+  if (s.server_id) bits.push('server_id ' + s.server_id);
+  if (s.address) bits.push('蓝牙地址 ' + s.address);
+  if (s.auth === 'token' && s.token) bits.push('配对码 ' + s.token);
+  $('guideMeta').textContent = bits.join('  ·  ');
+  if (url === lastQrUrl) return;
+  lastQrUrl = url;
+  const box = $('qrbox');
+  if (!url) { box.hidden = true; return; }
+  box.hidden = false;
+  $('qr').onerror = () => { box.hidden = true; };
+  $('qr').src = '/api/qr.svg?url=' + encodeURIComponent(url);
+}
+
+function toggleGuide() {
+  guideOpen = $('guide').hidden;
+  renderGuide(lastData || {});
 }
 
 function copyText(text) {
@@ -279,8 +339,9 @@ function render(d) {
     return rankIp(ip) < 2;  // 只展示 192.168 / 10 这类常见局域网地址
   });
   $('linkHint').textContent = d.clients.length === 0
-    ? '手机未连接；文件会排队，连接后自动发送'
+    ? '手机未连接：点右上「连接引导」'
     : (alternates.length ? '备用：' + alternates.join('  ') : '');
+  renderGuide(d);
 
   const box = $('messages');
   const atBottom = nearBottom() || box.children.length <= 1;
@@ -440,7 +501,7 @@ window.onInput = (el) => {
   $('count').className = n > 10000 ? 'warn' : '';
   $('hint').textContent = n > 10000
     ? '文本较长，蓝牙发送很慢，建议改用「发送文件」'
-    : '文件先存到中心，设备连接后自动发送；不按时间过期';
+    : '首次发文件前先让手机连接一次；之后按设备入队，不按时间过期';
 };
 
 window.sendText = async () => {
@@ -459,7 +520,7 @@ window.sendText = async () => {
     if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
     t.value = ''; onInput(t);
     if (j.clients > 0) toast('已发送给 ' + j.clients + ' 台设备', 'ok');
-    else toast('当前无设备在线：已存入历史，手机连接后会补发最近 10 条', 'ok');
+    else toast('当前无设备在线：已存入历史，手机连接后会自动补发', 'ok');
     poll();
   } catch (e) {
     toast('发送失败：' + e.message, 'err');

@@ -2,6 +2,7 @@
 # winrt 投影包的版本带 epoch 4!，pin 时必须保留。
 winrt-runtime==4.2.1
 winrt-windows-devices-bluetooth==4!10.0.28000.2957
+winrt-windows-devices-bluetooth-advertisement==4!10.0.28000.2957
 winrt-windows-devices-bluetooth-genericattributeprofile==4!10.0.28000.2957
 winrt-windows-foundation==4!10.0.28000.2957
 winrt-windows-foundation-collections==4!10.0.28000.2957

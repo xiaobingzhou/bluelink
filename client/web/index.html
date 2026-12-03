@@ -80,7 +80,7 @@
   <div class="empty" id="empty">
     <div class="big">📭</div>
     <div>连接中心后，收发文本会显示在这里</div>
-    <div style="font-size:11px">纯蓝牙 · 不同网络也能用</div>
+    <div style="font-size:11px">点「连接中心」，在蓝牙列表选 BlueLink（Windows 上显示为电脑名）</div>
   </div>
 </div>
 
@@ -158,28 +158,7 @@ const client = new BleClient(
     if (msg.src && msg.src !== 'center') addTarget(msg.src);
     if (msg.type === MSG.TEXT) {
       if (seen(msg.id)) return;
-      addMsg(msg.src === 'center' ? '中心' : msg.src, msg.data.text, false);
-    } else if (msg.type === MSG.BLOB_BEGIN) {
-      if (msg.data?.kind !== 'file' || seen(msg.id)) return;
-      // 同一 blob 重发时丢掉旧卡和旧 Blob URL，避免进度落到旧卡上
-      const old = blobCards.get(msg.data.blob_id);
-      if (old) {
-        old.remove();
-        blobCards.delete(msg.data.blob_id);
-        const d = downloads.get(msg.data.blob_id);
-        if (d) { URL.revokeObjectURL(d.url); downloads.delete(msg.data.blob_id); }
-      }
-      const el = addFileMsg(msg.src === 'center' ? '中心' : msg.src, msg.data.name, msg.data.size, 0);
-      blobCards.set(msg.data.blob_id, el);
-    } else if (msg.type === 'blob_progress') {
-      const el = blobCards.get(msg.data.blob_id);
-      if (el) {
-        const p = Math.round(msg.data.got / msg.data.count * 100);
-        const fill = el.querySelector('.pfill');
-        if (fill) fill.style.width = p + '%';
-        const fs = el.querySelector('.fs');
-        if (fs) fs.textContent = '接收中 ' + p + '%';
-      }
+      addMsg(msg.src === 'center' ? '服务端' : nameOf(msg.src), msg.data.text, false);
     }
   },
   (log) => { document.getElementById('hint').textContent = log; },
@@ -210,7 +189,43 @@ const client = new BleClient(
   },
 );
 
-// 启动时检测 Web Bluetooth 能力，提前给友好提示（避免点击后抛 TypeError）
+client.onRoster = (peers) => {
+  for (const p of peers) {
+    names.set(p.client_id, p.name || p.client_id);
+    if (p.client_id !== client.devId) addTarget(p.client_id);
+  }
+  const sel = document.getElementById('target');
+  for (const opt of Array.from(sel.options)) {
+    if (opt.value !== '*') opt.textContent = nameOf(opt.value);
+  }
+};
+
+client.onStatus = (conv, id, state, delivered, total) => {
+  const text = total > 0 ? `${state} (${delivered}/${total})` : state;
+  document.getElementById('hint').textContent = `消息 ${id}: ${text}`;
+};
+
+client.onTransfer = (event, job) => {
+  if (job.name && job.state === 'receiving') {
+    const old = blobCards.get(job.transfer_id);
+    if (old) old.remove();
+    const el = addFileMsg(nameOf(job.origin || '服务端'), job.name, 0, 0);
+    blobCards.set(job.transfer_id, el);
+  }
+  const el = blobCards.get(job.transfer_id);
+  if (!el) return;
+  if (event === 'progress') {
+    const p = Math.round(job.sent / Math.max(job.total, 1) * 100);
+    const fill = el.querySelector('.pfill');
+    if (fill) fill.style.width = p + '%';
+    const fs = el.querySelector('.fs');
+    if (fs) fs.textContent = '传输中 ' + p + '%';
+  } else if (event === 'state') {
+    const fs = el.querySelector('.fs');
+    if (fs) fs.textContent = job.state;
+  }
+};
+
 if (!(navigator.bluetooth && navigator.bluetooth.requestDevice)) {
   document.getElementById('cbtn').disabled = true;
   document.getElementById('hint').textContent = window.isSecureContext
@@ -258,10 +273,12 @@ function addTarget(devId) {
   const sel = document.getElementById('target');
   if (!sel || Array.from(sel.options).some(o => o.value === devId)) return;
   const opt = document.createElement('option');
-  opt.value = devId; opt.textContent = devId;
+  opt.value = devId; opt.textContent = names.get(devId) || devId;
   sel.appendChild(opt);
 }
 function currentTarget() { return document.getElementById('target').value || '*'; }
+const names = new Map();
+function nameOf(id) { return names.get(id) || id; }
 window.autoGrow = (el) => { el.style.height='auto'; el.style.height=Math.min(el.scrollHeight,110)+'px'; };
 window.doConnect = () => { client.connected ? client.disconnect() : client.connect(); };
 window.send = async () => {

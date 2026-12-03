@@ -51,18 +51,20 @@ from winrt.windows.devices.bluetooth.genericattributeprofile import (
 )
 from winrt.windows.storage.streams import DataWriter
 
+from frame import UplinkAssembler, encode as frame_encode
+from hub import Hub as ProtocolHub
+from models import Message
 from protocol import (
     SERVER_ID, SERVICE_UUID, UPLINK_UUID, DOWNLINK_UUID,
     downlink_chunk_size, MSG as MSG_DICT, HEARTBEAT_SECONDS,
+    TRANSFER_TOTAL_LIMIT, BLE_FILE_LIMIT,
+    AUTH_OPEN, AUTH_TOKEN, short_name,
 )
+from guide import qr_svg
 
 # 让 MSG 字典支持 MSG.TEXT 这样的属性访问
 from types import SimpleNamespace
 MSG = SimpleNamespace(**MSG_DICT)
-from frame import UplinkAssembler, encode as frame_encode
-from message import Message
-from outbox import Outbox, OutboxFull
-from dispatcher import Dispatcher
 
 LOG = Path(__file__).parent / "server.log"
 CENTER_ID = SERVER_ID
@@ -76,24 +78,6 @@ def log(msg: str):
 
 
 INBOX = Path(__file__).parent / "inbox"
-OUTBOX = Path(__file__).parent / "outbox"
-
-
-def save_blob(t):
-    """把收齐的文件写到 inbox/，文件名做安全处理。"""
-    INBOX.mkdir(exist_ok=True)
-    name = Path(t.name).name or "file.bin"
-    target = INBOX / name
-    # 重名不覆盖：追加序号
-    if target.exists():
-        stem, suffix = target.stem, target.suffix
-        i = 1
-        while (INBOX / f"{stem}-{i}{suffix}").exists():
-            i += 1
-        target = INBOX / f"{stem}-{i}{suffix}"
-    target.write_bytes(t.data())
-    log(f"文件已保存: {target}（{len(t.data())} 字节）")
-    return target.name
 
 
 ROOT = Path(__file__).resolve().parent
@@ -107,6 +91,9 @@ STATE: dict = {
     "port": DEFAULT_PORT,
     "tls": False,
     "urls": {"lan": []},
+    "short_name": "",
+    "bluetooth_address": "",
+    "hostname": socket.gethostname(),
 }
 
 
@@ -169,7 +156,10 @@ _MUTEX_HANDLE = None
 
 
 def acquire_single_instance() -> bool:
-    """同一 Windows 会话只允许一个中心，避免第二个进程抢 BLE 广播。"""
+    """同一 Windows 会话只允许一个中心，避免第二个进程抢 BLE 广播。
+
+    BLUELINK_MUTEX 仅供自动化测试隔离（正常运行时不要设置）。
+    """
     global _MUTEX_HANDLE
     if sys.platform != "win32":
         return True
@@ -179,7 +169,8 @@ def acquire_single_instance() -> bool:
         k32 = ctypes.WinDLL("kernel32", use_last_error=True)
         k32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
         k32.CreateMutexW.restype = ctypes.c_void_p
-        handle = k32.CreateMutexW(None, False, "Local\\BlueLinkCenter")
+        mutex = os.environ.get("BLUELINK_MUTEX", "Local\\BlueLinkCenter")
+        handle = k32.CreateMutexW(None, False, mutex)
         if not handle:
             return True
         if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
@@ -258,67 +249,57 @@ async def probe_bluetooth() -> str | None:
     return None
 
 
+def format_address(value: int) -> str:
+    text = f"{int(value) & 0xFFFFFFFFFFFF:012X}"
+    return ":".join(text[i:i + 2] for i in range(0, 12, 2))
+
+
+async def read_adapter_address() -> str:
+    """读取本机蓝牙地址（控制台/引导展示用）；失败返回空串。"""
+    try:
+        adapter = await BluetoothAdapter.get_default_async()
+        if adapter is None:
+            return ""
+        return format_address(int(getattr(adapter, "bluetooth_address", 0) or 0))
+    except Exception:
+        return ""
+
+
 def to_buffer(data: bytes):
     w = DataWriter()
     w.write_bytes(data)
     return w.detach_buffer()
 
 
-class Hub:
-    """WinRT 传输层：只管连接、MTU 与帧发送，协议逻辑交给 Dispatcher。"""
+class WinTransport:
+    """WinRT 传输层：只管连接、MTU 与帧发送，协议逻辑在 ProtocolHub。"""
 
     def __init__(self):
         self.clients: dict[str, dict] = {}  # conn_id -> {char, mtu}
-        self.dev_names: dict[str, str] = {}  # conn_id -> dev_id
+        self.dev_names: dict[str, str] = {}  # conn_id -> client_id
         self.seen_ids: set[str] = set()
         self.msg_id = 0
         self.send_lock = asyncio.Lock()
         self.adv_status_getter = None
-        self.dispatcher: Dispatcher | None = None
 
     # ---- ServerTransport 接口 ----
     def log(self, text: str) -> None:
         log(text)
 
-    def set_dev(self, conn_id: str, dev_id: str) -> None:
-        self.dev_names[conn_id] = dev_id
+    def set_conn(self, conn_id: str, client_id: str) -> None:
+        self.dev_names[conn_id] = client_id
 
-    def dev_ids(self) -> dict[str, str]:
-        return dict(self.dev_names)
+    def conns_for(self, client_id: str) -> list[str]:
+        return [cid for cid, did in self.dev_names.items() if did == client_id]
 
-    def conns_for_dev(self, dev_id: str) -> list[str]:
-        return [cid for cid, did in self.dev_names.items() if did == dev_id]
+    def connected(self, client_id: str) -> bool:
+        return any(did == client_id for did in self.dev_names.values())
 
-    def connected(self, conn_id: str) -> bool:
-        return conn_id in self.clients
-
-    def client_snapshot(self) -> list[dict]:
-        return [
-            {"id": self.dev_names.get(cid, cid[-12:]), "mtu": info["mtu"]}
-            for cid, info in self.clients.items()
-        ]
-
-    async def broadcast(
-        self,
-        msg: Message,
-        dst: str | None = None,
-        exclude: str | None = None,
-    ) -> None:
-        mid = msg.id
-        if mid and mid in self.seen_ids:
-            return
-        if mid:
-            self.seen_ids.add(mid)
-            if len(self.seen_ids) > 512:
-                self.seen_ids = set(list(self.seen_ids)[-256:])
+    async def send(self, msg: Message, to: str) -> None:
         data = msg.to_json()
-        if not dst and msg.dst != "*":
-            dst = msg.dst
         async with self.send_lock:
             for conn_id, info in list(self.clients.items()):
-                if conn_id == exclude:
-                    continue
-                if dst and dst != "*" and self.dev_names.get(conn_id) != dst:
+                if self.dev_names.get(conn_id) != to:
                     continue
                 size = info["mtu"]
                 self.msg_id = (self.msg_id + 1) & 0xFFFF
@@ -351,25 +332,6 @@ class Hub:
             self.clients[conn_id]["mtu"] = downlink_chunk_size(reported)
             log(f"{conn_id} 下行分片上限={self.clients[conn_id]['mtu']}")
 
-    async def snapshot(self) -> dict:
-        """在事件循环里生成控制台快照，避免跨线程读 deque/dict。"""
-        adv = False
-        if self.adv_status_getter:
-            try:
-                # WinRT: 2=STARTED, 3=ABORTED（本机实测仍可被手机连接）
-                adv = int(self.adv_status_getter()) in (2, 3)
-            except Exception:
-                adv = False
-        extra = {
-            "advertising": adv,
-            "ble_error": STATE.get("ble_error"),
-            "port": STATE["port"],
-            "tls": STATE["tls"],
-            "urls": STATE["urls"],
-        }
-        if self.dispatcher is None:
-            return {**extra, "messages": [], "clients": [], "receiving": [], "sending": []}
-        return self.dispatcher.snapshot(extra)
 
 
 async def start_ble(hub, loop, assembler):
@@ -490,16 +452,24 @@ async def main(args):
         print("请先关闭它，或在任务管理器结束残留的 python.exe 后重试。", flush=True)
         return 1
     LOG.write_text("", encoding="utf-8")
-    hub = Hub()
+    hub = WinTransport()
     loop = asyncio.get_running_loop()
     messages: asyncio.Queue[tuple[str, bytes]] = asyncio.Queue()  # 完整消息
     assembler = UplinkAssembler(lambda cid, data: loop.call_soon_threadsafe(messages.put_nowait, (cid, data)))
 
-    # ---- 协议分发器：协议逻辑集中，WinRT 只做传输 ----
-    outbox = Outbox(OUTBOX)
-    outbox.load()
-    dispatcher = Dispatcher(hub, outbox, save_blob)
-    hub.dispatcher = dispatcher
+    # ---- v2 服务端中枢：身份/名册/文本/文件/回执 ----
+    protocol_hub = ProtocolHub(
+        ROOT, hub,
+        server_name=args.name,
+        auth_mode=args.auth,
+        token=args.token,
+    )
+    short = short_name(protocol_hub.server_id)
+    STATE["short_name"] = short
+    STATE["bluetooth_address"] = await read_adapter_address()
+    log(f"服务端身份: {protocol_hub.server_id}  短名: {short}")
+    if STATE["bluetooth_address"]:
+        log(f"蓝牙地址: {STATE['bluetooth_address']}")
 
     # ---- GATT 服务端 ----
     provider, ble_error, sync_subscribers = await start_ble(hub, loop, assembler)
@@ -512,7 +482,7 @@ async def main(args):
     async def read_loop():
         while True:
             conn_id, data = await messages.get()
-            await dispatcher.handle(conn_id, data)
+            await protocol_hub.handle(conn_id, data)
 
     async def heartbeat_loop():
         """中心主动下行心跳：客户端以「收到任意下行」判断链路存活。"""
@@ -530,7 +500,8 @@ async def main(args):
                 sync_subscribers()
             except Exception:
                 pass
-            await dispatcher.heartbeat()
+            await protocol_hub.heartbeat()
+            await protocol_hub.tick()
 
     # ---- 单端口 HTTPS：本机控制台 + 手机 PWA + 本机接口 ----
     static_dir = find_static(args.static)
@@ -582,6 +553,14 @@ async def main(args):
                 return self._json(500, {"ok": False, "error": "页面文件缺失"})
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _svg(self, body: bytes):
+            self.send_response(200)
+            self.send_header("Content-Type", "image/svg+xml; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -647,14 +626,57 @@ async def main(args):
                 self.send_header("Location", "/app")
                 self.end_headers()
                 return
+            if path == "/api/qr.svg":
+                if not self._api_ok():
+                    return self._json(403, {"ok": False, "error": "接口仅限本机访问"})
+                qs = parse_qs(parsed.query)
+                url = (qs.get("url") or [""])[0]
+                if not url:
+                    lan = (STATE.get("urls") or {}).get("lan") or []
+                    url = lan[0] if lan else f"https://localhost:{STATE.get('port', DEFAULT_PORT)}/"
+                allowed = LOCAL_IPS | {"localhost", "127.0.0.1", "::1"}
+                host = urlparse(url).hostname or ""
+                if (len(url) > 300 or not url.startswith(("http://", "https://"))
+                        or host not in allowed):
+                    return self._json(400, {"ok": False, "error": "二维码地址无效"})
+                try:
+                    return self._svg(qr_svg(url))
+                except Exception as exc:
+                    return self._json(503, {"ok": False, "error": f"二维码不可用: {exc}"})
             if path == "/api/messages":
                 if not self._api_ok():
                     return self._json(403, {"ok": False, "error": "接口仅限本机访问"})
                 try:
-                    fut = asyncio.run_coroutine_threadsafe(hub.snapshot(), loop)
+                    fut = asyncio.run_coroutine_threadsafe(protocol_hub.snapshot(), loop)
                     snap = fut.result(timeout=2)
-                    snap["outbox"] = outbox.summary()
-                    snap["inbox"] = str(INBOX)
+                    adv = False
+                    if provider is not None:
+                        try:
+                            adv = int(provider.advertisement_status) in (2, 3)
+                        except Exception:
+                            pass
+                    snap.update({
+                        "advertising": adv,
+                        "ble_error": STATE.get("ble_error"),
+                        "port": STATE.get("port"),
+                        "tls": STATE.get("tls"),
+                        "urls": STATE.get("urls"),
+                        "inbox": str(protocol_hub.inbox),
+                        "outbox": {
+                            "items": [{
+                                "blob_id": j.transfer_id, "name": j.name,
+                                "mime": j.mime, "size": j.size, "created": j.created,
+                                "delivered_count": 1 if j.state == "done" else 0,
+                            } for j in protocol_hub.outgoing.values()],
+                            "total_bytes": sum(j.size for j in protocol_hub.outgoing.values()),
+                            "limit": TRANSFER_TOTAL_LIMIT,
+                        },
+                    })
+                    snap["server"].update({
+                        "short_name": STATE.get("short_name", ""),
+                        "address": STATE.get("bluetooth_address", ""),
+                        "hostname": STATE.get("hostname", ""),
+                    })
                     return self._json(200, snap)
                 except Exception as e:
                     return self._json(500, {"ok": False, "error": f"状态读取失败: {e}"})
@@ -678,22 +700,21 @@ async def main(args):
 
             if path == "/send":
                 if length <= 0 or length > 256 * 1024:
-                    return self._json(413, {"ok": False, "error": "文本过长（上限 256KB），建议改用发送文件"})
-                body = self.rfile.read(length)
+                    return self._json(413, {"ok": False, "error": "文本过长（上限 256KB）"})
                 try:
-                    msg = json.loads(body.decode("utf-8"))
+                    payload = json.loads(self.rfile.read(length).decode("utf-8"))
                 except Exception:
                     return self._json(400, {"ok": False, "error": "JSON 格式错误"})
-                msg.setdefault("type", MSG.TEXT)
-                msg.setdefault("src", CENTER_ID)
-                msg.setdefault("dst", "*")
-                msg.setdefault("id", "loop-" + datetime.now().strftime("%H%M%S%f"))
-                msg.setdefault("ts", int(datetime.now().timestamp() * 1000))
-                clients = len(hub.clients)
-                loop.call_soon_threadsafe(
-                    lambda: asyncio.create_task(
-                        dispatcher.handle("__center__", json.dumps(msg).encode("utf-8"))))
-                return self._json(200, {"ok": True, "clients": clients})
+                text = str(payload.get("text", ""))
+                dst = str(payload.get("dst") or "*")
+                try:
+                    fut = asyncio.run_coroutine_threadsafe(
+                        protocol_hub.local_text(text, dst), loop)
+                    fut.result(timeout=3)
+                except Exception as exc:
+                    return self._json(400, {"ok": False, "error": str(exc)})
+                online = sum(1 for p in protocol_hub.peers.values() if p.online)
+                return self._json(200, {"ok": True, "clients": online})
 
             if path == "/api/reveal":
                 payload = self._read_json(length)
@@ -705,7 +726,7 @@ async def main(args):
                 payload = self._read_json(length)
                 if payload is None:
                     return self._json(400, {"ok": False, "error": "JSON 格式错误"})
-                if not outbox.delete(str(payload.get("blob_id", ""))):
+                if not protocol_hub.delete_transfer(str(payload.get("blob_id", ""))):
                     return self._json(404, {"ok": False, "error": "文件不在队列中"})
                 return self._json(200, {"ok": True})
 
@@ -713,39 +734,38 @@ async def main(args):
                 payload = self._read_json(length)
                 if payload is None:
                     return self._json(400, {"ok": False, "error": "JSON 格式错误"})
-                blob_id = str(payload.get("blob_id", ""))
-                if not outbox.clear_delivered(blob_id):
+                ok = asyncio.run_coroutine_threadsafe(
+                    protocol_hub.redeliver(str(payload.get("blob_id", ""))), loop).result(timeout=3)
+                if not ok:
                     return self._json(404, {"ok": False, "error": "文件不在队列中"})
-                loop.call_soon_threadsafe(
-                    lambda: asyncio.create_task(dispatcher.enqueue_for_online(blob_id)))
                 return self._json(200, {"ok": True})
 
-            # /upload：无论有没有设备在线，先落盘到 outbox；连接后自动补发
+            # /upload：保存到临时文件，再交给中枢做存储转发
             qs = parse_qs(parsed.query)
             name = Path((qs.get("name") or ["file.bin"])[0]).name or "file.bin"
-            mime = (qs.get("mime") or [mimetypes.guess_type(name)[0]
-                                       or "application/octet-stream"])[0]
+            dst = (qs.get("dst") or ["*"])[0] or "*"
             if length <= 0:
                 return self._json(400, {"ok": False, "error": "空文件"})
             if length > BLE_FILE_LIMIT:
-                return self._json(413, {"ok": False, "error": "文件超过 20MB，请用 App 走 SPP 通道"})
+                return self._json(413, {"ok": False, "error": "文件超过 20MB"})
             data = self.rfile.read(length)
             if len(data) != length:
                 return self._json(400, {"ok": False, "error": "上传不完整，请重试"})
+            tmp = protocol_hub.transfers / f"upload-{datetime.now():%Y%m%d%H%M%S%f}-{name}"
             try:
-                entry = outbox.add(name, mime, data)
-            except OutboxFull as e:
-                return self._json(413, {"ok": False, "error": str(e)})
-            except OSError as e:
-                return self._json(500, {"ok": False, "error": f"保存失败: {e}"})
-            blob_id = entry["blob_id"]
-            clients = len(hub.clients)
-            loop.call_soon_threadsafe(
-                lambda: asyncio.create_task(enqueue_for_online(blob_id)))
-            log(f"本机文件已入队: {name}（{length} 字节, {clients} 台在线）")
-            return self._json(202, {"ok": True, "blob_id": blob_id, "queued": True,
-                                    "clients": clients,
-                                    "outbox_bytes": outbox.total_bytes()})
+                tmp.write_bytes(data)
+                fut = asyncio.run_coroutine_threadsafe(protocol_hub.local_file(tmp, dst, name=name), loop)
+                tid = fut.result(timeout=3)
+            except ValueError as exc:
+                return self._json(400, {"ok": False, "error": str(exc)})
+            except Exception as exc:
+                return self._json(500, {"ok": False, "error": f"保存失败: {exc}"})
+            finally:
+                tmp.unlink(missing_ok=True)
+            online = sum(1 for p in protocol_hub.peers.values() if p.online)
+            log(f"本机文件已入队: {name}（{length} 字节, {online} 台在线）")
+            return self._json(202, {"ok": True, "transfer_id": tid, "queued": True,
+                                    "clients": online})
 
     try:
         http_server = ThreadingHTTPServer(
@@ -774,8 +794,12 @@ async def main(args):
     hub.adv_status_getter = (lambda: provider.advertisement_status) if provider else None
 
     local_url = f"{scheme}://localhost:{args.port}/console"
+    phone_url = lan_urls[0] if lan_urls else "（未发现局域网 IP）"
     log(f"单端口服务已启动: {local_url}")
-    log(f"手机页面: {lan_urls[0] if lan_urls else '（未发现局域网 IP）'}")
+    log(f"手机页面: {phone_url}")
+    log(f"本机短名: {short}（客户端扫描时用它核对；Windows 蓝牙列表显示系统蓝牙名称）")
+    if protocol_hub.auth_mode == AUTH_TOKEN:
+        log(f"配对码: {protocol_hub.token}")
     if not tls:
         log("警告: 未找到证书，已降级为仅本机 HTTP，手机无法访问 Web Bluetooth")
     if not static_dir:
@@ -783,9 +807,11 @@ async def main(args):
     print("=" * 60, flush=True)
     print("BlueLink 中心已启动（单端口模式）", flush=True)
     print(f"  本机控制台: {local_url}", flush=True)
-    for u in lan_urls:
-        print(f"  手机页面:   {u}", flush=True)
-    print("  本机接口仅接受本机访问；手机页面走 BLE，数据不经过网络", flush=True)
+    print(f"  手机页面:   {phone_url}", flush=True)
+    print(f"  本机短名:   {short}", flush=True)
+    if STATE["bluetooth_address"]:
+        print(f"  蓝牙地址:   {STATE['bluetooth_address']}", flush=True)
+    print("  手机蓝牙列表里选本机名称（通常是电脑名），连接后显示设备名", flush=True)
     print("  首次打开需信任自签证书；Windows 防火墙请允许“专用网络”", flush=True)
     print("=" * 60, flush=True)
     if args.open:
@@ -794,7 +820,6 @@ async def main(args):
 
     read_task = asyncio.create_task(read_loop())
     hb_task = asyncio.create_task(heartbeat_loop())
-    delivery_task = asyncio.create_task(dispatcher.delivery_worker())
     log("等待消息... (Ctrl+C 退出)")
 
     try:
@@ -804,7 +829,6 @@ async def main(args):
     except KeyboardInterrupt:
         read_task.cancel()
         hb_task.cancel()
-        delivery_task.cancel()
         if provider is not None:
             try:
                 provider.stop_advertising()
@@ -815,6 +839,55 @@ async def main(args):
     return 0
 
 
+async def run_doctor(args) -> int:
+    """启动前自检：蓝牙能力、证书、端口、网页产物、收件箱、二维码依赖。"""
+    from doctor import (
+        Report, check_certs, check_inbox, check_port,
+        check_static, check_state,
+    )
+
+    report = Report()
+    report.good("运行环境", f"Python {sys.version.split()[0]}  {sys.platform}  {ROOT}")
+
+    err = await probe_bluetooth()
+    address = await read_adapter_address()
+    if err:
+        report.bad("蓝牙适配器", err)
+    else:
+        report.good("蓝牙适配器支持 BLE 外设广播", f"地址: {address or '未知'}")
+
+    data = check_state(report, ROOT / "state.json")
+    if data.get("server_id"):
+        report.good("广播短名", f"{short_name(data['server_id'])}（Linux 直接广播；"
+                                "Windows 蓝牙列表显示系统蓝牙名称）")
+
+    certs = find_certs(args.cert, args.key)
+    if certs:
+        check_certs(report, certs[0], certs[1])
+    else:
+        report.warn("HTTPS 证书", "未找到 cert.pem/key.pem；首次启动 start.bat 会自动生成。")
+
+    check_port(report, args.port)
+    static = find_static(args.static)
+    check_static(report, static or (_REPO / "client" / "web" / "dist"))
+    check_inbox(report, INBOX)
+
+    try:
+        svg = qr_svg("https://localhost/")
+        if svg.startswith(b"<?xml") or b"<svg" in svg[:200]:
+            report.good("二维码依赖可用")
+        else:
+            report.warn("二维码输出异常", "qrcode 生成了非 SVG 内容")
+    except Exception as exc:
+        report.warn("二维码不可用", f"{exc}\n重新安装服务端包，或检查 requirements 里的 qrcode。")
+
+    report.warn(
+        "手机页面打不开时",
+        "Windows 防火墙需允许“专用网络”；手机与电脑要在同一 Wi-Fi。",
+    )
+    return report.finish("BlueLink 服务端 doctor")
+
+
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description="BlueLink 中心服务端（单端口 HTTPS）")
     p.add_argument("--port", type=int, default=DEFAULT_PORT, help="监听端口，默认 9443")
@@ -822,8 +895,16 @@ def parse_args(argv=None):
     p.add_argument("--cert", help="HTTPS 证书 cert.pem 路径")
     p.add_argument("--key", help="HTTPS 私钥 key.pem 路径")
     p.add_argument("--open", action="store_true", help="启动后自动打开本机控制台")
+    p.add_argument("--name", default="BlueLink", help="服务端显示名")
+    p.add_argument("--auth", choices=(AUTH_OPEN, AUTH_TOKEN), default=AUTH_OPEN,
+                   help="认证模式：open（默认）或 token")
+    p.add_argument("--token", default="", help="token 模式的配对码；留空自动生成")
+    p.add_argument("--doctor", action="store_true", help="只做启动前自检，不启动服务")
     return p.parse_args(argv)
 
 
 if __name__ == "__main__":
-    sys.exit(asyncio.run(main(parse_args())))
+    _args = parse_args()
+    if _args.doctor:
+        sys.exit(asyncio.run(run_doctor(_args)))
+    sys.exit(asyncio.run(main(_args)))

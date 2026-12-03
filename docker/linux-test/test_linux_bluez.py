@@ -43,6 +43,7 @@ from dbus_fast.service import ServiceInterface, dbus_method  # noqa: E402
 
 ADAPTER = "/org/bluez/hci0"
 DEVICE = "/org/bluez/hci0/dev_TEST"
+DEVICE2 = "/org/bluez/hci0/dev_TEST2"
 APP = srv.APP_PATH
 SERVICE = srv.SERVICE_PATH
 UPLINK = srv.UPLINK_PATH
@@ -98,12 +99,12 @@ async def call(
     return reply.body
 
 
-async def write_json(bus: MessageBus, msg: dict, msg_id: int):
+async def write_json(bus: MessageBus, msg: dict, msg_id: int, device: str = DEVICE):
     payload = json.dumps(msg, ensure_ascii=False).encode("utf-8")
     for frame in frame_encode(payload, msg_id, 512):
         await call(
             bus, UPLINK, "org.bluez.GattCharacteristic1", "WriteValue",
-            "aya{sv}", [frame, {"device": Variant("o", DEVICE)}],
+            "aya{sv}", [frame, {"device": Variant("o", device)}],
         )
 
 
@@ -250,18 +251,28 @@ async def test_roundtrip(bus: MessageBus):
     hello = {
         "v": PROTOCOL_VERSION, "type": MSG.HELLO, "id": "hello-1",
         "src": "test-dev", "ts": int(time.time() * 1000),
-        "data": {"ver": PROTOCOL_VERSION, "dev_id": "test-dev", "caps": ["text"]},
+        "data": {"app_ver": "test", "client_id": "test-dev", "name": "测试设备",
+                 "caps": ["text", "file", "presence", "resume", "auth"]},
     }
     await write_json(bus, hello, 1)
 
     ack = await collector
     assert ack["type"] == MSG.HELLO_ACK, ack
     assert ack["dst"] == "test-dev", ack
-    assert ack["data"]["ver"] == PROTOCOL_VERSION, ack
-    assert ack["data"]["dev_id"] == "center", ack
+    assert ack["data"]["server_name"] == "BlueLink", ack
+    assert ack["data"]["auth"] in ("ok", "open"), ack
     print(f"PASS HELLO 上行 → HELLO_ACK 下行：dst={ack['dst']}")
 
-    # 文本广播：BlueZ 侧无法排除来源，发送端会收到自己的 echo（客户端按 id 去重）。
+    # 注册第二台设备，作为广播的接收方
+    hello2 = {
+        "v": PROTOCOL_VERSION, "type": MSG.HELLO, "id": "hello-2",
+        "src": "test-dev2", "ts": int(time.time() * 1000),
+        "data": {"app_ver": "test", "client_id": "test-dev2", "name": "测试设备2",
+                 "caps": ["text", "file", "presence", "resume", "auth"]},
+    }
+    await write_json(bus, hello2, 2, device=DEVICE2)
+    await asyncio.sleep(0.2)
+
     text_collector = asyncio.create_task(collect_frames(bus, MSG.TEXT))
     await asyncio.sleep(0.1)
     text = {
@@ -269,10 +280,10 @@ async def test_roundtrip(bus: MessageBus):
         "src": "test-dev", "ts": int(time.time() * 1000),
         "data": {"text": "hello linux"},
     }
-    await write_json(bus, text, 2)
-    echoed = await text_collector
-    assert echoed["data"]["text"] == "hello linux", echoed
-    print("PASS 文本上行 → 下行广播")
+    await write_json(bus, text, 3)
+    delivered = await text_collector
+    assert delivered["data"]["text"] == "hello linux", delivered
+    print("PASS 文本上行 → 定向投递给另一台设备")
 
     await call(bus, DOWNLINK, "org.bluez.GattCharacteristic1", "StopNotify")
     down_props = await get_props(bus, DOWNLINK, "org.bluez.GattCharacteristic1")
