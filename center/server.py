@@ -32,7 +32,7 @@ from uuid import UUID, uuid4
 # 协议常量在上级 protocol/ 目录
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "protocol"))
 
-from winrt.windows.devices.bluetooth import BluetoothError
+from winrt.windows.devices.bluetooth import BluetoothAdapter, BluetoothError
 from winrt.windows.devices.bluetooth.genericattributeprofile import (
     GattCharacteristicProperties,
     GattCommunicationStatus,
@@ -95,7 +95,13 @@ DEFAULT_PORT = 9443
 LOCAL_IPS: set[str] = {"127.0.0.1"}
 
 # 供本机控制台读取的运行状态（在事件循环里更新，HTTP 线程只读快照）
-STATE: dict = {"advertising": False, "port": DEFAULT_PORT, "tls": False, "urls": {"lan": []}}
+STATE: dict = {
+    "advertising": False,
+    "ble_error": None,
+    "port": DEFAULT_PORT,
+    "tls": False,
+    "urls": {"lan": []},
+}
 
 
 def local_ips() -> list[str]:
@@ -154,6 +160,99 @@ def find_certs(cert_arg: str | None, key_arg: str | None) -> tuple[Path, Path] |
     return None
 
 
+_MUTEX_HANDLE = None
+
+
+def acquire_single_instance() -> bool:
+    """同一 Windows 会话只允许一个中心，避免第二个进程抢 BLE 广播。"""
+    global _MUTEX_HANDLE
+    if sys.platform != "win32":
+        return True
+    try:
+        import ctypes
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+        k32.CreateMutexW.restype = ctypes.c_void_p
+        handle = k32.CreateMutexW(None, False, "Local\\BlueLinkCenter")
+        if not handle:
+            return True
+        if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+            return False
+        _MUTEX_HANDLE = handle  # 保持引用，进程退出时自动释放
+        return True
+    except Exception:
+        return True
+
+
+def ble_error_hint(exc: Exception) -> str:
+    """把 BLE 启动异常翻译成普通用户能照做的说明。"""
+    code = getattr(exc, "winerror", None)
+    if code is None and isinstance(exc, OSError):
+        code = exc.errno
+    if code == 316:  # ERROR_DEVICE_DOES_NOT_SUPPORT_COMMAND
+        return (
+            "蓝牙适配器拒绝了广播命令（WinError 316，设备不支持命令功能）。\n"
+            "请按顺序检查（都不需要管理员权限）：\n"
+            "1. Windows 设置 → 蓝牙和其他设备：确认蓝牙已打开、飞行模式已关闭；\n"
+            "2. 关闭其他 BlueLink 窗口；任务管理器结束残留的 python.exe 后重试；\n"
+            "3. 仍失败就重启电脑再试；\n"
+            "4. 若上面的适配器信息显示“外设角色=False”，这台电脑的蓝牙适配器\n"
+            "   不支持 BLE 外设（广播）模式，需要换适配器或换电脑。"
+        )
+    return f"蓝牙初始化失败：{exc}"
+
+
+async def probe_bluetooth() -> str | None:
+    """启动前检查适配器/无线电；返回错误说明，None 表示可以继续。"""
+    try:
+        adapter = await BluetoothAdapter.get_default_async()
+    except Exception as exc:
+        return f"无法读取蓝牙适配器：{exc}"
+    if adapter is None:
+        return "未检测到蓝牙适配器：请确认 Windows 蓝牙已打开、驱动正常。"
+
+    le = peripheral = None
+    try:
+        le = bool(adapter.is_low_energy_supported)
+        peripheral = bool(adapter.is_peripheral_role_supported)
+    except Exception:
+        pass
+
+    radio_text = "未知"
+    try:
+        radio = await adapter.get_radio_async()
+        if radio is not None:
+            try:
+                from winrt.windows.devices.radios import RadioState
+
+                radio_text = "开" if radio.state == RadioState.ON else "关"
+                if radio.state != RadioState.ON:
+                    log(f"蓝牙适配器: 无线电={radio_text} LE={le} 外设角色={peripheral}")
+                    return "蓝牙已关闭：请在 Windows 设置 → 蓝牙和其他设备中打开蓝牙。"
+            except ImportError:
+                radio_text = "未知（缺 radios 投影）"
+    except Exception:
+        pass
+
+    try:
+        address = int(getattr(adapter, "bluetooth_address", 0) or 0)
+        address_text = f"{address:012X}"
+    except Exception:
+        address_text = "?"
+    log(f"蓝牙适配器: {address_text} LE={le} 外设角色={peripheral} 无线电={radio_text}")
+
+    if le is False:
+        return "蓝牙适配器不支持 BLE（低功耗蓝牙）。"
+    if peripheral is False:
+        return (
+            "蓝牙适配器不支持 BLE 外设（广播）角色，手机无法搜索到本机。\n"
+            "这通常是硬件/驱动能力限制；普通权限下无法靠软件修复，\n"
+            "需要换支持 BLE 4.0+ 外设模式的适配器或电脑。"
+        )
+    return None
+
+
 def to_buffer(data: bytes):
     w = DataWriter()
     w.write_bytes(data)
@@ -195,6 +294,7 @@ class Hub:
             "receiving": list(self.receiving.values()),
             "sending": list(self.sending.values()),
             "advertising": adv,
+            "ble_error": STATE.get("ble_error"),
             "port": STATE["port"],
             "tls": STATE["tls"],
             "urls": STATE["urls"],
@@ -286,9 +386,128 @@ class Hub:
                         break
 
 
+async def start_ble(hub, loop, assembler):
+    """初始化 GATT 并开始广播。
+
+    返回 (provider, ble_error, sync_subscribers)。任何失败都不抛出：
+    provider=None，调用方继续启动 HTTP 控制台。
+    """
+    def noop():
+        return None
+
+    hint = await probe_bluetooth()
+    if hint:
+        return None, hint, noop
+
+    try:
+        log("创建 GATT 服务...")
+        result = await GattServiceProvider.create_async(SERVICE_UUID)
+        if result.error != BluetoothError.SUCCESS:
+            raise RuntimeError(f"GATT 服务创建失败: {result.error}")
+        provider = result.service_provider
+
+        up_params = GattLocalCharacteristicParameters()
+        up_params.characteristic_properties = (
+            GattCharacteristicProperties.WRITE | GattCharacteristicProperties.WRITE_WITHOUT_RESPONSE
+        )
+        up_params.write_protection_level = GattProtectionLevel.PLAIN
+        up = (await provider.service.create_characteristic_async(UPLINK_UUID, up_params)).characteristic
+
+        down_params = GattLocalCharacteristicParameters()
+        down_params.characteristic_properties = GattCharacteristicProperties.NOTIFY
+        down = (await provider.service.create_characteristic_async(DOWNLINK_UUID, down_params)).characteristic
+
+        def on_write(sender, args):
+            """写回调在 WinRT 线程池，必须同步取请求和应答。"""
+            request = None
+            try:
+                request = args.get_request_async().get()
+                # request.value 是 IBuffer，直接 bytes() 取内容；
+                # 用 DataReader(IBuffer) 会抛 E_NOINTERFACE（不支持此接口）。
+                data = bytes(request.value)
+                if request.option == GattWriteOption.WRITE_WITH_RESPONSE:
+                    request.respond()
+                request = None
+                conn_id = "ble"
+                try:
+                    conn_id = args.session.device_id.id
+                except Exception:
+                    pass
+                assembler.feed(conn_id, data)  # 帧 → 重组器
+            except Exception as e:
+                log(f"写回调异常: {e}")
+                if request is not None:
+                    try:
+                        request.respond()
+                    except Exception:
+                        pass
+
+        up.add_write_requested(on_write)
+
+        def sync_subscribers():
+            """把当前订阅者同步进 hub。订阅事件可能漏发（尤其中心重启后），
+            所以心跳循环里也会周期性调用一次。"""
+            subs = list(down.subscribed_clients)
+            ids = set()
+            for c in subs:
+                cid = "unknown"
+                try:
+                    cid = c.session.device_id.id
+                except Exception:
+                    pass
+                ids.add(cid)
+                known = hub.clients.get(cid)
+                if not known:
+                    hub.add_client(cid, down)
+                    hub.set_mtu(cid, c.max_notification_size)
+                    c.add_max_notification_size_changed(
+                        lambda client, _, cid=cid: loop.call_soon_threadsafe(
+                            hub.set_mtu, cid, client.max_notification_size)
+                    )
+                elif known["mtu"] != downlink_chunk_size(c.max_notification_size):
+                    hub.set_mtu(cid, c.max_notification_size)
+            for cid in list(hub.clients):
+                if cid not in ids:
+                    hub.remove_client(cid)
+
+        def on_subscribe(sender, args):
+            sync_subscribers()
+
+        down.add_subscribed_clients_changed(on_subscribe)
+
+        adv = GattServiceProviderAdvertisingParameters()
+        adv.is_connectable = True
+        adv.is_discoverable = True
+        last_exc = None
+        for attempt in range(3):
+            try:
+                provider.start_advertising(adv)
+                last_exc = None
+                break
+            except Exception as exc:
+                last_exc = exc
+                log(f"BLE 广播启动失败（第 {attempt + 1}/3 次）: {exc}")
+                if attempt < 2:
+                    await asyncio.sleep(1)
+        if last_exc is not None:
+            raise last_exc
+        log(f"BLE 广播已启动，状态={provider.advertisement_status}")
+        return provider, None, sync_subscribers
+    except Exception as exc:
+        # 广播失败后不保留 provider，避免退出时 stop_advertising 再抛一次
+        return None, ble_error_hint(exc), noop
+
+
 async def main(args):
+    if not acquire_single_instance():
+        print("检测到已有一个 BlueLink 中心在运行（可能是之前的窗口/残留进程）。", flush=True)
+        print("请先关闭它，或在任务管理器结束残留的 python.exe 后重试。", flush=True)
+        return 1
     LOG.write_text("", encoding="utf-8")
     hub = Hub()
+    loop = asyncio.get_running_loop()
+    messages: asyncio.Queue[tuple[str, bytes]] = asyncio.Queue()  # 完整消息
+    assembler = UplinkAssembler(lambda cid, data: loop.call_soon_threadsafe(messages.put_nowait, (cid, data)))
 
     # ---- 待发送文件队列（中心 → 手机，设备连上后再发）----
     outbox = Outbox(OUTBOX)
@@ -316,91 +535,12 @@ async def main(args):
             enqueue_delivery(blob_id, cid, did)
 
     # ---- GATT 服务端 ----
-    log("创建 GATT 服务...")
-    result = await GattServiceProvider.create_async(SERVICE_UUID)
-    if result.error != BluetoothError.SUCCESS:
-        log(f"FAIL 服务创建失败: {result.error}")
-        return 1
-    provider = result.service_provider
-
-    up_params = GattLocalCharacteristicParameters()
-    up_params.characteristic_properties = (
-        GattCharacteristicProperties.WRITE | GattCharacteristicProperties.WRITE_WITHOUT_RESPONSE
-    )
-    up_params.write_protection_level = GattProtectionLevel.PLAIN
-    up = (await provider.service.create_characteristic_async(UPLINK_UUID, up_params)).characteristic
-
-    down_params = GattLocalCharacteristicParameters()
-    down_params.characteristic_properties = GattCharacteristicProperties.NOTIFY
-    down = (await provider.service.create_characteristic_async(DOWNLINK_UUID, down_params)).characteristic
-
-    loop = asyncio.get_running_loop()
-    messages: asyncio.Queue[tuple[str, bytes]] = asyncio.Queue()  # 完整消息
-    assembler = UplinkAssembler(lambda cid, data: loop.call_soon_threadsafe(messages.put_nowait, (cid, data)))
-
-    def on_write(sender, args):
-        """写回调在 WinRT 线程池，必须同步取请求和应答。"""
-        request = None
-        try:
-            request = args.get_request_async().get()
-            # request.value 是 IBuffer，直接 bytes() 取内容；
-            # 用 DataReader(IBuffer) 会抛 E_NOINTERFACE（不支持此接口）。
-            data = bytes(request.value)
-            if request.option == GattWriteOption.WRITE_WITH_RESPONSE:
-                request.respond()
-            request = None
-            conn_id = "ble"
-            try:
-                conn_id = args.session.device_id.id
-            except Exception:
-                pass
-            assembler.feed(conn_id, data)  # 帧 → 重组器
-        except Exception as e:
-            log(f"写回调异常: {e}")
-            if request is not None:
-                try:
-                    request.respond()
-                except Exception:
-                    pass
-
-    up.add_write_requested(on_write)
-
-    def sync_subscribers():
-        """把当前订阅者同步进 hub。订阅事件可能漏发（尤其中心重启后），
-        所以心跳循环里也会周期性调用一次。"""
-        subs = list(down.subscribed_clients)
-        ids = set()
-        for c in subs:
-            cid = "unknown"
-            try:
-                cid = c.session.device_id.id
-            except Exception:
-                pass
-            ids.add(cid)
-            known = hub.clients.get(cid)
-            if not known:
-                hub.add_client(cid, down)
-                hub.set_mtu(cid, c.max_notification_size)
-                c.add_max_notification_size_changed(
-                    lambda client, _, cid=cid: loop.call_soon_threadsafe(
-                        hub.set_mtu, cid, client.max_notification_size)
-                )
-            elif known["mtu"] != downlink_chunk_size(c.max_notification_size):
-                hub.set_mtu(cid, c.max_notification_size)
-        for cid in list(hub.clients):
-            if cid not in ids:
-                hub.remove_client(cid)
-
-    def on_subscribe(sender, args):
-        sync_subscribers()
-
-    down.add_subscribed_clients_changed(on_subscribe)
-
-    adv = GattServiceProviderAdvertisingParameters()
-    adv.is_connectable = True
-    adv.is_discoverable = True
-    provider.start_advertising(adv)
-    log(f"BLE 广播已启动，状态={provider.advertisement_status}")
+    provider, ble_error, sync_subscribers = await start_ble(hub, loop, assembler)
+    if ble_error:
+        log("BLE 广播未启动：")
+        for line in ble_error.splitlines():
+            log(f"  {line}")
+        log("中心继续运行：本机控制台可用，手机暂时无法连接。")
 
     # ---- blob 传输登记处（文本/文件共用）----
     from blob import BlobRegistry
@@ -843,7 +983,7 @@ async def main(args):
             ("0.0.0.0" if tls else "127.0.0.1", args.port), UnifiedHandler)
     except OSError as e:
         log(f"端口 {args.port} 无法监听: {e}")
-        log(f"可能旧的网页服务还在运行；换端口：uv run python server.py --port {args.port + 1}")
+        log(f"可能已有一个 BlueLink 在运行，或端口被其他程序占用；换端口：--port {args.port + 1}")
         return 1
     if tls:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -857,11 +997,12 @@ async def main(args):
     scheme = "https" if tls else "http"
     lan_urls = [f"{scheme}://{ip}:{args.port}/" for ip in ips if ip != "127.0.0.1"]
     state = {
-        "advertising": int(provider.advertisement_status) in (2, 3),
+        "advertising": bool(provider and int(provider.advertisement_status) in (2, 3)),
+        "ble_error": ble_error,
         "port": args.port, "tls": tls, "urls": {"lan": lan_urls},
     }
     STATE.update(state)
-    hub.adv_status_getter = lambda: provider.advertisement_status
+    hub.adv_status_getter = (lambda: provider.advertisement_status) if provider else None
 
     local_url = f"{scheme}://localhost:{args.port}/console"
     log(f"单端口服务已启动: {local_url}")
@@ -895,7 +1036,11 @@ async def main(args):
         read_task.cancel()
         hb_task.cancel()
         delivery_task.cancel()
-        provider.stop_advertising()
+        if provider is not None:
+            try:
+                provider.stop_advertising()
+            except Exception:
+                pass
         http_server.shutdown()
         log("已停止")
     return 0

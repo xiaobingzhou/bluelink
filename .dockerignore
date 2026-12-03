@@ -1,0 +1,15 @@
+.git
+.gitignore
+build
+web/node_modules
+**/__pycache__
+**/*.pyc
+**/*.log
+center/inbox
+center/outbox
+center/certs
+web/certs
+*.zip
+*.pem
+*.key
+*.pfx

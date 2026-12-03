@@ -19,6 +19,8 @@ Win / Linux / Android 手机 / Android 平板四台设备，只用蓝牙互通�
 - 自动打开本机控制台 `https://localhost:9443/console`，顶部显示手机访问地址。
 - 手机与电脑同一 Wi-Fi 仅用于加载页面；文本和文件全程走蓝牙。
 - 收件在 `center\inbox`（不过期），待发在 `center\outbox`（上限 200MB，连上自动补发）。
+- 中心电脑的蓝牙适配器需要支持 **BLE 4.0+ 外设（广播）角色**；部分台式机 USB 蓝牙棒只支持中心角色。
+- BLE 广播失败时中心不会退出：本机控制台仍可打开，并显示具体原因和排错步骤。
 
 > 独立前端 zip 不再随 Release 发布：中心包已包含 `web/dist`，公网 PWA 由 GitHub Pages 提供。
 
@@ -49,7 +51,7 @@ BLE 单适配器无法自连，所以本机不走 Web Bluetooth，改走同端�
 | `center/` | Win 中心服务端（GATT + HTTPS + blob + outbox + SPP）+ 单元测试 | ✅ 已跑通 |
 | `web/` | PWA 网页客户端（Vite + vite-plugin-pwa） | ✅ 构建通过 |
 | `android_app/` | Android SPP 大文件 App 源码 | ⚠️ 未编译（无 SDK） |
-| `linux_center/` | Linux BlueZ 服务端骨架 | ⚠️ 未实测（无 Linux） |
+| `linux_center/` | Linux 中心（BlueZ D-Bus GATT 最小实现 + Docker 假总线测试） | ✅ 假 D-Bus 通过；⚠️ 真实适配器待测 |
 | `packaging/` | 发布打包：Windows 中心免安装包构建脚本、前端预览脚本 | ✅ 构建通过 |
 
 ## 已验证（本机 Win）
@@ -66,6 +68,21 @@ BLE 单适配器无法自连，所以本机不走 Web Bluetooth，改走同端�
 10. **PWA 构建**：`web/npm run build` 生成 sw.js + manifest
 11. **Windows 中心包**：自带 CPython 3.12.10 + WinRT + cryptography，
     解压双击 `start.bat` 即可启动（console 200、本机 API 200、伪造 Origin 403、BLE 广播正常）
+12. **假 GATT 自测**：`center/test_ble_startup.py` 不需要真实蓝牙，覆盖 WinError 316、
+    预检失败、广播成功、单实例四种情况，全部通过
+13. **Linux 假 BlueZ 自测**：Docker 容器 + 私有 D-Bus + 假 `org.bluez`，验证 GATT 注册、
+    广播 UUID、StartNotify/WriteValue、HELLO→HELLO_ACK、缺少 BlueZ 时中文报错；
+    容器内同时跑帧/blob 单元测试与 Windows 包交叉构建
+
+## Linux 模拟测试（Docker，不需要真实蓝牙）
+
+```bash
+docker build -f docker/linux-test/Dockerfile -t bluelink-linux-test .
+docker run --rm bluelink-linux-test
+```
+
+Docker Desktop 的 Linux 虚拟机没有蓝牙硬件，测的是我们这一侧的 D-Bus 接口和协议闭环；
+真实 BlueZ 适配器、手机连接和文件传输仍需 Linux 实机。详见 `linux_center/README.md`。
 
 ## 从源码运行（Windows 中心，开发用）
 
@@ -141,6 +158,8 @@ iPhone/iPad 需用 Bluefy；Linux Chrome 需先在 `chrome://flags/#enable-web-b
 - 订阅事件可能漏发（中心重启后手机只发心跳、收不到下行）；心跳循环每 3 秒同步一次订阅者
 - Edge/移动浏览器底部工具栏遮住输入框；改用 `100dvh` + `safe-area-inset-bottom`
 - 不支持 Web Bluetooth 的浏览器点连接才抛 TypeError；现在打开页面即提示并禁用连接
+- BLE 广播启动失败（WinError 316/适配器不支持外设角色）会让中心直接退出；现在预检 + 重试 + 降级，控制台显示原因
+- 重复双击会启动第二个中心抢广播；现在单实例互斥，提示先关闭旧窗口/残留 `python.exe`
 
 ## 真机验证清单（发布门槛）
 
@@ -163,7 +182,7 @@ iPhone/iPad 需用 Bluefy；Linux Chrome 需先在 `chrome://flags/#enable-web-b
 |---|---|
 | 手机实际连接测试 | 本机无 Android 设备；原生蓝牙选择器无法自动化 |
 | Android App 编译 | 本机无 Android SDK |
-| Linux 服务端 D-Bus 层实现 | 本机无 Linux；`linux_center/server_bluez.py` 已给出骨架与 TODO 标记 |
+| Linux 真实适配器联调 | 已用 Docker 假 `org.bluez` 验证 D-Bus/GATT/协议回环；真实 BlueZ、手机连接、文件传输仍需 Linux 实机 |
 | SPP 实测 | 需适配器支持 RFCOMM 监听（部分 Win 蓝牙不支持） |
 
 ## 文档

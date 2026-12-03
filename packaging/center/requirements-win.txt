@@ -9,6 +9,7 @@ winrt-windows-devices-bluetooth-genericattributeprofile==4!10.0.28000.2957
 winrt-windows-foundation==4!10.0.28000.2957
 winrt-windows-foundation-collections==4!10.0.28000.2957
 winrt-windows-storage-streams==4!10.0.28000.2957
+winrt-windows-devices-radios==4!10.0.28000.2957
 typing-extensions==4.16.0
 
 # 仅用于首次运行 gen_certs.py 生成自签 HTTPS 证书
