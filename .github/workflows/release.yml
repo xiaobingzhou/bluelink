@@ -49,18 +49,24 @@ jobs:
         run: npm run build
 
       - name: Build Windows server package
-        shell: bash
+        shell: pwsh
         run: |
-          python packaging/build_server.py \
-            --tag "$TAG" \
-            --out "bluelink-server-${TAG}-windows-x64.zip"
+          python packaging/build_server.py --tag "$env:TAG" --out "bluelink-server-$env:TAG-windows-x64.zip" *> build-server.log
+          if ($LASTEXITCODE -ne 0) {
+            $tail = (Get-Content build-server.log -Tail 10) -join ' | '
+            Write-Output "::error title=BuildServerFailed::$tail"
+            exit 1
+          }
 
       - name: Build Windows client package
-        shell: bash
+        shell: pwsh
         run: |
-          python packaging/build_client.py \
-            --tag "$TAG" \
-            --out "bluelink-client-${TAG}-windows-x64.zip"
+          python packaging/build_client.py --tag "$env:TAG" --out "bluelink-client-$env:TAG-windows-x64.zip" *> build-client.log
+          if ($LASTEXITCODE -ne 0) {
+            $tail = (Get-Content build-client.log -Tail 10) -join ' | '
+            Write-Output "::error title=BuildClientFailed::$tail"
+            exit 1
+          }
 
       - name: Publish release
         shell: bash
