@@ -323,7 +323,6 @@ function addBtn(parent, label, fn) {
 
 function render(d) {
   lastData = d;
-  clientNames = {};
   for (const c of d.clients || []) clientNames[c.id] = c.name || c.id;
   $('centerName').textContent = (d.server && d.server.name) || 'BlueLink';
   const urls = sortUrls(d.urls && d.urls.lan);
