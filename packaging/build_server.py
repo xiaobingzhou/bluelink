@@ -11,7 +11,7 @@
 
 用法（在仓库根目录）：
     cd client/web && npm run build && cd ../..
-    python packaging/build_server.py --tag v0.4.3
+    python packaging/build_server.py --tag vX.Y.Z
 
 只使用标准库；wheel 下载调用当前 Python 的 pip。
 """
@@ -297,7 +297,7 @@ def make_zip(package_root: Path, out: Path) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="组装 BlueLink Windows 服务端包")
-    parser.add_argument("--tag", default="dev", help="版本号，例如 v0.4.3")
+    parser.add_argument("--tag", default="dev", help="版本号，例如 vX.Y.Z")
     parser.add_argument("--out", help="输出 zip 路径")
     parser.add_argument("--python-version", default="3.12.10", help="CPython 版本")
     parser.add_argument("--index-url", help="pip 索引（国内可用清华/阿里镜像）")

@@ -1,15 +1,16 @@
-# BlueLink 开发交接（v0.5.0，2026-12-04）
+# BlueLink 开发交接
 
 先读这份，再读 `docs/protocol.md`（协议 v2 权威）、`docs/tech-spec.md`、`docs/ux-events.md`。
 UOS 真机验证的现场执行步骤见 `docs/handoff-uos-2026-12-04.md`。
+发布版本以 GitHub Releases 的 latest 为准，提交以 `git log -1` 为准。
 
 ## 0. 一句话现状
 
-v0.5.0 已发布：协议 v2，Server 有 Win / Linux 两套，Client 有 Windows GUI、Linux GUI、PWA 三种形态；文本和文件都走蓝牙存储转发，回执只有 accepted / delivered，不做 read。
+协议 v2：Server 有 Win / Linux 两套，Client 有 Windows GUI、Linux GUI、PWA 三种形态；文本和文件都走蓝牙存储转发，回执只有 accepted / delivered，不做 read。
 
-四个免安装包已上 GitHub Release：Windows/Linux × Server/Client。Linux 包自带 CPython + Tk，解压即用。
+四个免安装包已上 GitHub Release：Windows/Linux × Server/Client。Linux 包自带 CPython + Tk，解压即用。真实手机 + Windows Server 的 BLE 端到端已确认可用。
 
-UOS 真机目前验证到：D-Bus、BlueZ 权限、GATT 服务注册都成功，卡在 `LEAdvertisingManager1.RegisterAdvertisement`。诊断补丁 `2707176` 已在 `main`，**不在 v0.5.0 发布包里**，等待 UOS 复测。
+UOS 真机目前验证到：D-Bus、BlueZ 权限、GATT 服务注册都成功，卡在 `LEAdvertisingManager1.RegisterAdvertisement`。诊断补丁 `2707176` 已在 `main`，**不在当前发布资产里**，等待 UOS 复测。
 
 ## 1. 硬约束（不可妥协）
 
@@ -43,7 +44,7 @@ UOS 真机目前验证到：D-Bus、BlueZ 权限、GATT 服务注册都成功，
 
 - 四个资产都由 v0.5.0 tag（`ee95cec`）的 Actions 构建；`main` 之后的 `2707176` 只改了 Linux `server.py`，没有重新打包。
 - 下载走代理：`https://v4.gh-proxy.org/https://github.com/...`。
-- 后续修复请发 **v0.5.1**，不要移动已发布的 v0.5.0 tag。
+- 后续修复请发 **下一个 patch 版本**，不要移动已发布的 `v0.5.0` tag。
 
 ## 3. 包结构与运行时
 
@@ -102,7 +103,7 @@ bluelink_client/
 - Windows 用 embeddable CPython 3.12.10；`python312._pth` 必须包含 `..\server` 与 `..\shared`。
 - Linux 用 `python-build-standalone` CPython 3.12.16 + Tk 9.0，依赖强制 manylinux2014 轮子。
 - Linux 依赖：`dbus-fast==5.2.0`、`cryptography==46.0.3`（兼容 Debian 10 / UOS 20 的 glibc 2.28）、`qrcode==8.2`。
-- 目前 Linux 只提供 x86_64；ARM64（麒麟/飞腾）未打包。
+- Release 目前只提供 x86_64；源码已支持 `--arch arm64` / `manylinux2014_aarch64`，并已在 QEMU arm64 下构建、跑通 Tk 与假 BlueZ 闭环。尚未发布 ARM64 资产。
 
 ## 4. 协议 / 数据流（v2）
 
@@ -162,6 +163,8 @@ bluelink_client/
 - CI Linux Server 包（Ubuntu 20.04）：导入、`--doctor`（裸容器仅 D-Bus 一项 `[X]`）、证书生成、`ssl.load_cert_chain`。
 - **v0.5.0 Linux Server 发布包本体**：用假 BlueZ 跑通 GATT 树/广播注册/HELLO_ACK/名册/文本投递/`StartNotify`/缺少 BlueZ 错误退出（解释器用包内 `runtime/bin/python3`）。
 - CI Linux Client 包（Ubuntu 20.04 + Xvfb）：Tk 9.0 根窗口、`tests/conformance/test_ui_tk.py`。
+- **真实手机 + Windows Server（PWA）**：BLE 发现/连接/文本端到端已确认可用。
+- **ARM64（aarch64）**：源码已支持 `--arch arm64` / `manylinux2014_aarch64`；在 QEMU arm64 容器里构建 Server/Client 包，Server 依赖+证书+SSL、Client Tk 9.0 + `test_ui_tk.py`、假 BlueZ 全闭环均通过。
 - Docker 假 BlueZ：GATT/广播注册/HELLO/名册/文本投递/缺少 BlueZ 错误退出（`2707176` 后重跑通过）。
 - `test_v2_hub.py`、`test_v2_client.py`、`test_web_client.mjs`、`server/win/test_ble_startup.py`、`server/win/test_frame.py`。
 - GitHub Pages 已部署；`icon.svg` 返回 200。
@@ -169,8 +172,8 @@ bluelink_client/
 未验证 / 待办：
 
 - UOS 真机 BLE 广播能否注册成功（当前卡点）。
-- 手机真实连接 + 文本/文件端到端（Windows/Linux 服务端都需要真机）。
-- ARM64 Linux（麒麟/飞腾）。
+- Linux/UOS Server + 手机 PWA 的完整端到端（Windows Server 已确认）。
+- ARM64 发布资产尚未发布（构建与模拟验证已完成）。
 - 真实 BlueZ 适配器的文件传输、断点续传、多设备隔离。
 
 ## 7. Windows 目标电脑的硬件限制（重要）
@@ -185,7 +188,7 @@ BLE 广播未启动：蓝牙适配器不支持 BLE 外设（广播）角色
 - `LE=True` 只代表支持 BLE 中心/客户端；`外设角色=False` 代表不能广播，手机搜不到它。
 - `WinError 316`（`设备不支持命令功能`）就是它；当前驱动 + 普通权限下没有软件解。
 - **不要尝试提权改驱动/服务/注册表。**
-- v0.5.0 起这台机器可以直接装 **Windows Client**，连接另一台 Linux Server；这正好绕开它不能广播的限制。
+- 当前版本起这台机器可以直接装 **Windows Client**，连接另一台 Linux Server；这正好绕开它不能广播的限制。
 
 可行路径（按推荐顺序）：
 
@@ -231,29 +234,51 @@ docker run --rm bluelink-linux-test
 
 ```bash
 # Windows（需要先 npm run build 生成 client/web/dist）
-python packaging/build_server.py --tag v0.5.1 \
-  --out build/bluelink-server-v0.5.1-windows-x64.zip \
+python packaging/build_server.py --tag vX.Y.Z \
+  --out build/bluelink-server-vX.Y.Z-windows-x64.zip \
   --index-url https://pypi.tuna.tsinghua.edu.cn/simple
-python packaging/build_client.py --tag v0.5.1 \
-  --out build/bluelink-client-v0.5.1-windows-x64.zip
+python packaging/build_client.py --tag vX.Y.Z \
+  --out build/bluelink-client-vX.Y.Z-windows-x64.zip
 
-# Linux（在 Linux/Docker 里跑；python-tar 是 python-build-standalone）
-python packaging/build_linux_server.py --tag v0.5.1 \
+# Linux x86_64（在 Linux/Docker 里跑；python-tar 是 python-build-standalone）
+python packaging/build_linux_server.py --tag vX.Y.Z \
   --python-tar build/linux-cache/python-linux.tar.gz \
-  --out build/bluelink-server-v0.5.1-linux-x64.tar.gz
-python packaging/build_linux_client.py --tag v0.5.1 \
+  --out build/bluelink-server-vX.Y.Z-linux-x64.tar.gz
+python packaging/build_linux_client.py --tag vX.Y.Z \
   --python-tar build/linux-cache/python-linux.tar.gz \
-  --out build/bluelink-client-v0.5.1-linux-x64.tar.gz
+  --out build/bluelink-client-vX.Y.Z-linux-x64.tar.gz
+
+# Linux ARM64（aarch64 运行时；脚本会自动选 manylinux2014_aarch64）
+python packaging/build_linux_server.py --tag vX.Y.Z --arch arm64 \
+  --python-tar build/linux-cache/python-linux-aarch64.tar.gz \
+  --out build/bluelink-server-vX.Y.Z-linux-arm64.tar.gz
+python packaging/build_linux_client.py --tag vX.Y.Z --arch arm64 \
+  --python-tar build/linux-cache/python-linux-aarch64.tar.gz \
+  --out build/bluelink-client-vX.Y.Z-linux-arm64.tar.gz
 ```
+
+ARM64 没有真机时可以用 Docker QEMU 模拟（能验证打包、Tk、假 BlueZ；不能验证真实蓝牙硬件）：
+
+```bash
+docker run --rm --platform linux/arm64 -v "$PWD:/work" -w /work \
+  docker.m.daocloud.io/library/python:3.12-slim-bookworm \
+  python packaging/build_linux_server.py --tag vX.Y.Z --arch arm64 \
+    --python-tar build/linux-cache/python-linux-aarch64.tar.gz \
+    --out build/bluelink-server-vX.Y.Z-linux-arm64.tar.gz
+```
+
+- 华为 SWR 镜像多数只有 amd64；arm64 镜像用 `docker.m.daocloud.io` 拉取。
+- 构建脚本的 `--wheel-platform` 默认按当前机器选择；交叉组装时可显式指定。
 
 ### 发布流程
 
 ```bash
+TAG=vX.Y.Z
 git push github main
 git push origin main
-git tag -a v0.5.1 -m "BlueLink v0.5.1: ..."
-git push github v0.5.1
-git push origin v0.5.1
+git tag -a "$TAG" -m "BlueLink $TAG: ..."
+git push github "$TAG"
+git push origin "$TAG"
 ```
 
 - tag 触发 `.github/workflows/release.yml`：Windows job 先建 release，Linux job 再上传两个 tar.gz。
@@ -261,13 +286,13 @@ git push origin v0.5.1
 - 发布后核对：
 
 ```bash
-curl -s https://api.github.com/repos/xiaobingzhou/bluelink/releases/tags/v0.5.1
+curl -s https://api.github.com/repos/xiaobingzhou/bluelink/releases/tags/vX.Y.Z
 ```
 
 ### 下载加速
 
 ```text
-https://v4.gh-proxy.org/https://github.com/xiaobingzhou/bluelink/releases/download/v0.5.1/<asset>
+https://v4.gh-proxy.org/https://github.com/xiaobingzhou/bluelink/releases/download/vX.Y.Z/<asset>
 ```
 
 ## 9. 关键文件地图
@@ -318,9 +343,9 @@ https://v4.gh-proxy.org/https://github.com/xiaobingzhou/bluelink/releases/downlo
 ## 11. 建议的下一步
 
 1. **UOS 广播**：按 `docs/handoff-uos-2026-12-04.md` 复测；根据新日志判断是电源/rfkill、广播实例占用，还是适配器不支持 Peripheral。
-2. **真机闭环**：UOS/Linux Server + 手机 PWA + Windows Client，跑文本/文件双向、离线回放、断点续传。
-3. **修复验证后发 v0.5.1**：重新构建四包，更新 README 的 UOS 兼容性说明。
-4. **ARM64**：如用户需要麒麟/飞腾，再补 aarch64 运行时与包。
+2. **Linux/UOS 真机闭环**：UOS/Linux Server + 手机 PWA，跑文本/文件双向、离线回放、断点续传（Windows Server 已确认）。
+3. **修复验证后发下一个 patch 版本**：重新构建四包，更新 README 的 UOS 兼容性说明。
+4. **ARM64**：构建/模拟验证已完成；是否随下一个版本发布 aarch64 资产待用户决定。
 5. **Gitee 镜像**：已同步 `main` + `v0.5.0`；后续发版时记得同时推 tag（`origin` 已改为 SSH）。
 6. **README 清理**：仍有少量 `center` 旧路径和“独立前端包”旧描述，后续统一。
 

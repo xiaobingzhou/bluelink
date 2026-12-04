@@ -1,16 +1,22 @@
 #!/usr/bin/env python3
-"""Build a portable Linux x64 GUI client package (bundled CPython + Tk).
+"""Build a portable Linux GUI client package (bundled CPython + Tk).
 
 Run on Linux (or inside Docker):
-    python packaging/build_linux_client.py --tag v0.5.0 \
+    python packaging/build_linux_client.py --tag vX.Y.Z \
         --python-tar build/linux-cache/python-linux.tar.gz \
-        --out build/bluelink-client-v0.5.0-linux-x64.tar.gz
+        --out build/bluelink-client-vX.Y.Z-linux-x64.tar.gz
+
+Wheel platform defaults to the current machine (`manylinux2014_aarch64`
+on aarch64, otherwise `manylinux2014_x86_64`); override with
+`--wheel-platform` when cross-assembling. Package label defaults to
+`x64` / `arm64` via `--arch`.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -29,6 +35,11 @@ SHARED = REPO / "shared"
 CLIENT_FILES = ("client.py", "core.py", "ui_tk.py", "transport_bluez.py",
                 "requirements-linux.txt")
 
+_MACHINE = platform.machine().lower()
+MACHINE = "aarch64" if _MACHINE in ("aarch64", "arm64") else "x86_64"
+DEFAULT_ARCH = "arm64" if MACHINE == "aarch64" else "x64"
+DEFAULT_WHEEL_PLATFORM = f"manylinux2014_{MACHINE}"
+
 START = """#!/bin/sh
 # BlueLink Linux Client - portable launcher (no Python install needed).
 set -eu
@@ -41,11 +52,11 @@ README = """BlueLink Linux Client（免安装）
 ================================
 
 1. 解压：
-   tar -xzf bluelink-client-{tag}-linux-x64.tar.gz
+   tar -xzf bluelink-client-{tag}-linux-{arch}.tar.gz
    cd bluelink_client
 
 2. 前置条件：
-   - Linux x86_64 桌面环境（需要 X11/Wayland 显示）
+   - Linux {machine} 桌面环境（需要 X11/Wayland 显示）
    - BlueZ + D-Bus（Debian/Ubuntu: sudo apt install bluez dbus）
    - 蓝牙适配器；同一块适配器不能同时跑服务端和客户端
 
@@ -76,6 +87,10 @@ def main() -> int:
     parser.add_argument("--out", required=True)
     parser.add_argument("--index-url", default="https://pypi.tuna.tsinghua.edu.cn/simple")
     parser.add_argument("--stage", default="/tmp/bluelink-client-stage")
+    parser.add_argument("--arch", default=DEFAULT_ARCH, choices=("x64", "arm64"),
+                        help="包名/README 里的架构标签，默认当前机器")
+    parser.add_argument("--wheel-platform", default=DEFAULT_WHEEL_PLATFORM,
+                        help="pip download 的平台标签，默认当前机器")
     args = parser.parse_args()
 
     py_tar = Path(args.python_tar).resolve()
@@ -93,13 +108,13 @@ def main() -> int:
     (stage / "python").rename(root / "runtime")
     runtime = root / "runtime"
 
-    log("安装 Linux 客户端依赖（manylinux2014）")
+    log(f"安装 Linux 客户端依赖（{args.wheel_platform}）")
     wheels = Path("/tmp/bluelink-client-wheels")
     shutil.rmtree(wheels, ignore_errors=True)
     wheels.mkdir(parents=True)
     run([str(runtime / "bin" / "python3"), "-m", "pip", "download",
          "--no-cache-dir", "--disable-pip-version-check",
-         "--only-binary=:all:", "--platform", "manylinux2014_x86_64",
+         "--only-binary=:all:", "--platform", args.wheel_platform,
          "--python-version", "3.12", "--implementation", "cp",
          "--abi", "cp312", "--abi", "abi3", "--abi", "none",
          "--index-url", args.index_url,
@@ -121,7 +136,11 @@ def main() -> int:
 
     (root / "start.sh").write_text(START, encoding="utf-8")
     os.chmod(root / "start.sh", 0o755)
-    (root / "README.txt").write_text(README.format(tag=args.tag), encoding="utf-8")
+    (root / "README.txt").write_text(
+        README.format(tag=args.tag, arch=args.arch,
+                      machine="aarch64" if args.arch == "arm64" else "x86_64"),
+        encoding="utf-8",
+    )
     (root / "VERSION.txt").write_text(
         f"BlueLink Linux Client {args.tag}\n"
         f"built {datetime.now(timezone.utc):%Y-%m-%d %H:%M:%S UTC}\n",

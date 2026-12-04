@@ -47,7 +47,7 @@ tar -xzf bluelink-client-<版本>-linux-x64.tar.gz
 cd bluelink_client && ./start.sh
 ```
 
-目前 Linux 只提供 x86_64；ARM64（麒麟/飞腾）暂未打包。
+Release 目前只提供 x86_64；源码已支持 ARM64（aarch64）构建，并已在 QEMU 模拟环境验证打包、Tk 和假 BlueZ 闭环，ARM64 发布资产待后续版本。
 
 ### Windows GUI 客户端（免证书）
 
@@ -134,6 +134,8 @@ BLE 单适配器无法自连，所以本机不走 Web Bluetooth，改走同端�
 12. **假 GATT 自测**：`server/win/test_ble_startup.py` 覆盖 WinError 316、预检失败、广播成功、单实例
 13. **Linux 假 BlueZ 自测**：Docker 容器 + 私有 D-Bus + 假 `org.bluez`，验证 v2 HELLO/名册/文本投递、缺少 BlueZ 时中文报错
 14. **多客户端模拟**：`test_v2_hub.py` 内模拟两台设备，验证广播合并、定向投递、离线回放、文件存储转发
+15. **真实手机端到端**：Windows Server + 手机 PWA 的 BLE 发现/连接/文本收发已确认
+16. **ARM64 模拟**：QEMU aarch64 下构建 Server/Client 包，Tk 9.0 与假 BlueZ 闭环通过（未发布资产）
 
 ## Linux 模拟测试（Docker，不需要真实蓝牙）
 
@@ -143,7 +145,8 @@ docker run --rm bluelink-linux-test
 ```
 
 Docker Desktop 的 Linux 虚拟机没有蓝牙硬件，测的是我们这一侧的 D-Bus 接口和协议闭环；
-真实 BlueZ 适配器、手机连接和文件传输仍需 Linux 实机。详见 `server/linux/README.md`。
+Linux 真实 BlueZ 适配器的手机连接和文件传输仍需 Linux 实机。详见 `server/linux/README.md`。
+ARM64 可用 `--platform linux/arm64` 的 QEMU 容器构建并做 Tk/假 BlueZ 验证，但真实蓝牙仍需 aarch64 实机。
 
 ## 从源码运行（Windows 中心，开发用）
 
@@ -243,14 +246,13 @@ iPhone/iPad 需用 Bluefy；Linux Chrome 需先在 `chrome://flags/#enable-web-b
 
 | 项 | 原因 |
 |---|---|
-| 手机实际连接测试 | 本机无 Android 设备；原生蓝牙选择器无法自动化 |
+| Linux/UOS 真机端到端 | Windows Server + 手机已确认；Linux/UOS 的真实 BlueZ、手机连接、文件传输仍需实机 |
 | Android App 编译 | 本机无 Android SDK |
-| Linux 真实适配器联调 | 已用 Docker 假 `org.bluez` 验证 D-Bus/GATT/协议回环；真实 BlueZ、手机连接、文件传输仍需 Linux 实机 |
 | SPP 实测 | 需适配器支持 RFCOMM 监听（部分 Win 蓝牙不支持） |
 
 ## 文档
 
 - 技术规格与实施计划：`docs/tech-spec.md`
 - 协议冻结版：`docs/protocol.md`
-- 开发交接（2026-12-04，v0.5.0 之后）：`docs/handoff-2026-12-03.md`
+- 开发交接（持续更新）：`docs/handoff.md`
 - UOS 真机验证交接：`docs/handoff-uos-2026-12-04.md`
