@@ -226,7 +226,7 @@ iPhone/iPad 需用 Bluefy；Linux Chrome 需先在 `chrome://flags/#enable-web-b
 
 ## 真机验证清单（发布门槛）
 
-1. 启动中心：发布包双击 `start.bat`，或源码 `cd center && uv run python server.py`；
+1. 启动中心：发布包双击 `start.bat`，或源码 `cd server/win && uv run python server.py`；
    日志出现 BLE 广播与 `https://localhost:9443/console`
 2. 本机打开 `https://localhost:9443/console`，信任证书；确认显示「BLE 广播中 · 在线 0 台」和手机地址
 3. 手机 Chrome 打开控制台显示的地址 → 信任自签证书 → 「连接中心」选择电脑；控制台变为「在线 1 台」
@@ -252,4 +252,5 @@ iPhone/iPad 需用 Bluefy；Linux Chrome 需先在 `chrome://flags/#enable-web-b
 
 - 技术规格与实施计划：`docs/tech-spec.md`
 - 协议冻结版：`docs/protocol.md`
-- 开发交接（2026-12-03，v0.4.2 之后）：`docs/handoff-2026-12-03.md`
+- 开发交接（2026-12-04，v0.5.0 之后）：`docs/handoff-2026-12-03.md`
+- UOS 真机验证交接：`docs/handoff-uos-2026-12-04.md`
