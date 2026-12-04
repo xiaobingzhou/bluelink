@@ -114,7 +114,7 @@ BLE 单适配器无法自连，所以本机不走 Web Bluetooth，改走同端�
 | `server/shared/` | v2 服务端中枢 `hub.py`（身份/名册/队列/回执/作业/历史） | ✅ |
 | `server/win/` | Win Server（WinRT GATT + HTTPS + SPP） | ✅ 已跑通 |
 | `server/linux/` | Linux Server（BlueZ GATT + HTTPS + inbox/outbox） | ✅ 假 D-Bus 通过；⚠️ 真实适配器待测 |
-| `client/` | GUI 客户端核心 + WinRT/BlueZ 传输层 + tkinter UI | ✅ 模拟通过；⚠️ 真机待测 |
+| `client/` | GUI 客户端核心 + WinRT/BlueZ 传输层 + tkinter UI | ✅ Windows 真机 BLE 通过；Linux 真机待测 |
 | `client/web/` | PWA 网页客户端（Vite + vite-plugin-pwa） | ✅ 构建通过 |
 | `android_app/` | Android SPP 大文件 App 源码 | ⚠️ 未编译（无 SDK） |
 | `packaging/` | build_server.py / build_client.py + 包内模板 | ✅ 构建通过 |
@@ -138,6 +138,7 @@ BLE 单适配器无法自连，所以本机不走 Web Bluetooth，改走同端�
 14. **多客户端模拟**：`test_v2_hub.py` 内模拟两台设备，验证广播合并、定向投递、离线回放、文件存储转发
 15. **真实手机端到端**：Windows Server + 手机 PWA 的 BLE 发现/连接/文本收发已确认
 16. **ARM64 模拟**：QEMU aarch64 下构建 Server/Client 包，Tk 9.0 与假 BlueZ 闭环通过（未发布资产）
+17. **Windows Client ↔ Windows Server 真机 BLE**：连接、文本/心跳保持、重连验证通过（v0.5.1 修复 WinRT 下行通知后确认）
 
 ## Linux 模拟测试（Docker，不需要真实蓝牙）
 

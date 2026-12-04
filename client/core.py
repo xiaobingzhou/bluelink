@@ -146,7 +146,7 @@ class ClientCore:
             self._state("online")
             self.on_log("已连接到服务端")
             await self._send_now(Message(type=MSG.HELLO, data={
-                "app_ver": "0.5.0", "client_id": self.dev_id, "name": self.name,
+                "app_ver": "0.5.1", "client_id": self.dev_id, "name": self.name,
                 "caps": list(ALL_CAPS), "token": self.token,
                 "resume": {"transfers": list(self.incoming.keys())},
             }))
