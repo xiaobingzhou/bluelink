@@ -18,11 +18,15 @@ import sys
 import threading
 import time
 import tkinter as tk
+import traceback
 from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from core import ClientCore
+from logutil import append_log
+
+CLIENT_LOG = Path(__file__).parent / "client.log"
 
 BG = "#eef1f6"
 PANEL = "#ffffff"
@@ -220,9 +224,11 @@ class App:
         self.queue.put((kind, payload))
 
     def on_state(self, state: str) -> None:
+        append_log(CLIENT_LOG, f"状态: {state}")
         self.emit("state", state)
 
     def on_log(self, text: str) -> None:
+        append_log(CLIENT_LOG, text)
         self.emit("log", text)
 
     def on_message(self, msg: dict) -> None:
@@ -232,6 +238,8 @@ class App:
         self.emit("file", info)
 
     def on_status(self, conversation, msg_id, state, delivered, total, error="") -> None:
+        if state == "failed" and error:
+            append_log(CLIENT_LOG, f"消息 {msg_id} 失败: {error}")
         self.emit("status", {"conversation": conversation, "id": msg_id,
                              "state": state, "delivered": delivered,
                              "total": total, "error": error})
@@ -919,8 +927,17 @@ class App:
 
 
 def run(config: dict) -> None:
+    append_log(CLIENT_LOG, "===== 客户端启动 =====")
+    append_log(CLIENT_LOG, f"日志文件: {CLIENT_LOG}")
     root = tk.Tk()
+
+    def report_callback_exception(exc, val, tb):
+        append_log(CLIENT_LOG, "UI 异常:\n" + "".join(
+            traceback.format_exception(exc, val, tb)))
+
+    root.report_callback_exception = report_callback_exception
     app = App(root, config)
+    app.emit("log", f"日志文件: {CLIENT_LOG}")
     loop = asyncio.new_event_loop()
     app.loop = loop
 

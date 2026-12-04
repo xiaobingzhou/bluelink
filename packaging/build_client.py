@@ -42,7 +42,7 @@ BUILD = REPO / "build"
 CLIENT_FILES = (
     "client.py", "core.py", "transport_winrt.py", "transport_bluez.py", "ui_tk.py",
 )
-SHARED_FILES = ("protocol.py", "frame.py", "models.py")
+SHARED_FILES = ("protocol.py", "frame.py", "models.py", "logutil.py")
 
 EMBED_URLS = (
     "https://registry.npmmirror.com/-/binary/python/{ver}/python-{ver}-embed-amd64.zip",
@@ -184,6 +184,7 @@ def check_package(root: Path) -> None:
         "start.bat", "README.txt", "VERSION.txt",
         "runtime/python.exe", "runtime/_tkinter.pyd", "runtime/tcl/tcl8.6",
         "client/client.py", "client/core.py", "shared/protocol.py",
+        "shared/logutil.py",
     )
     missing = [name for name in required if not (root / name).exists()]
     if missing:

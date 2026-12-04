@@ -251,6 +251,20 @@ iPhone/iPad 需用 Bluefy；Linux Chrome 需先在 `chrome://flags/#enable-web-b
 | Android App 编译 | 本机无 Android SDK |
 | SPP 实测 | 需适配器支持 RFCOMM 监听（部分 Win 蓝牙不支持） |
 
+## 日志与排查
+
+- Windows Server：`server\server.log`；Windows/Linux Client：`client\client.log`；Linux Server：`server/linux/server.log`。
+- 单个日志约 1MB 封顶，写满后转存为 `.1`，每个程序最多保留两个文件（约 2MB）。
+- 日志只记录连接、状态、投递和错误，不写聊天正文或文件内容；排查问题先看这里。
+
+## 日志
+
+- Windows Server：`server\server.log`
+- Windows/Linux Client：`client\client.log`
+- Linux Server：`server/linux/server.log`
+- 单文件约 1MB 自动轮转为 `.1`，每个程序最多保留两个文件（约 2MB）。
+- 日志只记录连接、状态、投递和错误；不记录消息正文或文件内容。
+
 ## 文档
 
 - 技术规格与实施计划：`docs/tech-spec.md`

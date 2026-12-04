@@ -68,6 +68,7 @@ README = """BlueLink Linux Client（免安装）
 
 首次使用：在窗口里点「扫描」选择 BlueLink 服务端，或手动填蓝牙 MAC。
 配置与收件箱在 client/ 下（config.json / inbox/）。
+日志在 client/client.log（约 1MB 轮转为 .1，最多两个文件）。
 数据只走蓝牙；不需要安装 Python/Node，也不需要 HTTPS 证书。
 """
 

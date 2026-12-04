@@ -73,6 +73,7 @@ README = """BlueLink Linux Server（免安装）
    ./start.sh --adapter /org/bluez/hci1
 
 数据目录在 server/linux/（inbox/outbox/certs/state.json）。
+日志在 server/linux/server.log；约 1MB 自动轮转为 server.log.1，最多两个文件。
 文本和文件只走蓝牙；Wi-Fi 只用于加载 PWA/控制台。
 """
 

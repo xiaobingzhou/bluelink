@@ -61,6 +61,7 @@ from protocol import (
     AUTH_OPEN, AUTH_TOKEN, short_name,
 )
 from guide import qr_svg
+from logutil import append_log
 
 # 让 MSG 字典支持 MSG.TEXT 这样的属性访问
 from types import SimpleNamespace
@@ -71,10 +72,7 @@ CENTER_ID = SERVER_ID
 
 
 def log(msg: str):
-    line = f"{datetime.now():%H:%M:%S} {msg}"
-    print(line, flush=True)
-    with LOG.open("a", encoding="utf-8") as f:
-        f.write(line + "\n")
+    print(append_log(LOG, msg), flush=True)
 
 
 INBOX = Path(__file__).parent / "inbox"
@@ -451,7 +449,9 @@ async def main(args):
         print("检测到已有一个 BlueLink 中心在运行（可能是之前的窗口/残留进程）。", flush=True)
         print("请先关闭它，或在任务管理器结束残留的 python.exe 后重试。", flush=True)
         return 1
-    LOG.write_text("", encoding="utf-8")
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    log("===== 启动 =====")
+    log(f"日志文件: {LOG}")
     hub = WinTransport()
     loop = asyncio.get_running_loop()
     messages: asyncio.Queue[tuple[str, bytes]] = asyncio.Queue()  # 完整消息

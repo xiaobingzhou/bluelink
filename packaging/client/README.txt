@@ -18,3 +18,10 @@ BlueLink Windows 客户端（免安装）
 
 配置在 client\config.json（自动生成）：target / dev_id / inbox / servers。
 换服务端时改 target 或重新扫描；同一目录下 dev_id 保持不变。
+
+日志与排查
+----------
+运行日志在 client\client.log。单文件约 1MB，写满后自动转存为
+client.log.1，最多保留两个文件（约 2MB）。
+日志记录连接、状态、发送失败和 UI 异常，不记录消息正文/文件内容。
+连不上或断线时先看这个文件，再带日志反馈。

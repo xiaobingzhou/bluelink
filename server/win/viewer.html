@@ -119,7 +119,7 @@
 <body>
 <header>
   <div class="logo">📡</div>
-  <div><div class="title">BlueLink 本机控制台</div><div class="sub">本机发送 → 中心队列 → 手机/平板连接后接收</div></div>
+  <div><div class="title"><span id="centerName">BlueLink</span> 本机控制台</div><div class="sub">本机发送 → 中心队列 → 手机/平板连接后接收</div></div>
   <div class="status">
     <button class="btn ghost" id="guideBtn" onclick="toggleGuide()">连接引导</button>
     <span class="dot" id="dot"></span>
@@ -203,7 +203,10 @@ function fmtSize(b) {
   if (!b) return '0 B';
   return b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : (b / 1024).toFixed(0) + ' KB';
 }
-function srcName(s) { return s === 'center' ? '本机' : (s || '未知设备'); }
+let clientNames = {};
+function srcName(s) {
+  return s === 'center' ? '本机' : (clientNames[s] || s || '未知设备');
+}
 function nearBottom() { const b = $('messages'); return b.scrollHeight - b.scrollTop - b.clientHeight < 80; }
 
 function rankIp(ip) {
@@ -320,6 +323,9 @@ function addBtn(parent, label, fn) {
 
 function render(d) {
   lastData = d;
+  clientNames = {};
+  for (const c of d.clients || []) clientNames[c.id] = c.name || c.id;
+  $('centerName').textContent = (d.server && d.server.name) || 'BlueLink';
   const urls = sortUrls(d.urls && d.urls.lan);
   phoneUrl = urls[0] || '';
   $('phoneUrl').textContent = phoneUrl || '未发现局域网 IP';
@@ -467,6 +473,7 @@ function signature(d) {
     d.messages.length,
     d.messages.length ? d.messages[d.messages.length - 1].ts : 0,
     d.clients.length,
+    (d.clients || []).map(c => c.id + ':' + c.name).join(','),
     d.advertising,
     (d.receiving || []).map(r => r.got + '/' + r.total).join(','),
     (d.sending || []).map(s => s.sent + '/' + s.total + ':' + s.state).join(','),

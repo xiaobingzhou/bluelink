@@ -48,6 +48,7 @@ SHARED_PROTOCOL_FILES = (
     "protocol.py",
     "frame.py",
     "models.py",
+    "logutil.py",
 )
 # 服务端公共层
 SERVER_SHARED_FILES = (
@@ -241,6 +242,7 @@ def check_package(root: Path) -> None:
         "runtime/Lib/site-packages/winrt/windows/devices/bluetooth/__init__.py",
         "server/server.py",
         "shared/protocol.py",
+        "shared/logutil.py",
         "shared/hub.py",
         "shared/guide.py",
         "shared/doctor.py",

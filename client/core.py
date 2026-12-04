@@ -734,4 +734,12 @@ class ClientCore:
 
     def _spawn(self, coro) -> None:
         task = asyncio.create_task(coro)
-        task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
+
+        def done(t):
+            if t.cancelled():
+                return
+            exc = t.exception()
+            if exc is not None:
+                self.on_log(f"后台任务异常: {exc!r}")
+
+        task.add_done_callback(done)

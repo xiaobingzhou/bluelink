@@ -340,6 +340,7 @@ https://v4.gh-proxy.org/https://github.com/xiaobingzhou/bluelink/releases/downlo
 13. **发布包检查**：构建后确认没有 `.pem/.pfx/.key`；`test_*.py` 不进包是正常的。
 14. **tag 策略**：已发布 tag 不移动；修复发新 patch 版本。
 15. **数据通道**：任何“用局域网/HTTP 传文件”的捷径都违反硬约束，不要引入。
+16. **日志**：Server `server.log`、Client `client.log`，单文件约 1MB，自动轮转为 `.1`；日志不含消息正文/文件内容。
 
 ## 11. 建议的下一步
 
