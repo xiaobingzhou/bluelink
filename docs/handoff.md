@@ -214,6 +214,7 @@ uv run python server.py --open
 python tests/conformance/test_v2_hub.py
 python tests/conformance/test_v2_client.py
 python tests/conformance/test_ui_tk.py
+python tests/conformance/test_winrt_transport.py   # Windows，需 winrt；可用客户端包内 runtime
 node tests/conformance/test_web_client.mjs
 uv run python server/win/test_ble_startup.py
 uv run python server/win/test_frame.py

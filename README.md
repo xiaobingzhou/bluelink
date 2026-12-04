@@ -226,6 +226,7 @@ iPhone/iPad 需用 Bluefy；Linux Chrome 需先在 `chrome://flags/#enable-web-b
 - 不支持 Web Bluetooth 的浏览器点连接才抛 TypeError；现在打开页面即提示并禁用连接
 - BLE 广播启动失败（WinError 316/适配器不支持外设角色）会让中心直接退出；现在预检 + 重试 + 降级，控制台显示原因
 - 重复双击会启动第二个中心抢广播；现在单实例互斥，提示先关闭旧窗口/残留 `python.exe`
+- Windows Client 特征查找误用了带 cache-mode 的 `get_characteristics_async`，连接报 `'UUID' object cannot be interpreted as an integer`；改用 `get_characteristics_for_uuid_async`
 
 ## 真机验证清单（发布门槛）
 
