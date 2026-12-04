@@ -403,6 +403,25 @@ async def describe_adapter(bus: MessageBus, adapter: str) -> str:
     return "  ".join(parts)
 
 
+async def register_advertisement(bus: MessageBus, adapter: str, attempts: int = 3) -> None:
+    """注册 BLE 广播；短暂状态抖动时重试，全部失败才抛出。"""
+    last_exc: Exception | None = None
+    for attempt in range(attempts):
+        try:
+            await dbus_call(
+                bus, "org.bluez", adapter, "org.bluez.LEAdvertisingManager1",
+                "RegisterAdvertisement", "oa{sv}", [ADV_PATH, {}],
+            )
+            return
+        except Exception as exc:
+            last_exc = exc
+            log(f"注册 BLE 广播失败（第 {attempt + 1}/{attempts} 次）：{exc}")
+            if attempt + 1 < attempts:
+                await asyncio.sleep(1)
+    assert last_exc is not None
+    raise last_exc
+
+
 async def connect_bus(address: str | None) -> MessageBus:
     if address:
         return await MessageBus(bus_address=address).connect()
@@ -632,8 +651,8 @@ def make_http_server(protocol_hub: ProtocolHub, port: int,
                     fut = asyncio.run_coroutine_threadsafe(protocol_hub.snapshot(), loop)
                     snap = fut.result(timeout=2)
                     snap.update({
-                        "advertising": True,
-                        "ble_error": None,
+                        "advertising": info.get("ble_status") == "ok",
+                        "ble_error": info.get("ble_error") or None,
                         "port": port,
                         "tls": True,
                         "urls": {"lan": [f"https://{ip}:{port}/" for ip in sorted(LOCAL_IPS)
@@ -653,6 +672,8 @@ def make_http_server(protocol_hub: ProtocolHub, port: int,
                         "short_name": info.get("short_name", ""),
                         "address": info.get("address", ""),
                         "hostname": info.get("hostname", ""),
+                        "ble_status": info.get("ble_status", "unknown"),
+                        "ble_error": info.get("ble_error", ""),
                     })
                     return self._json(200, snap)
                 except Exception as exc:
@@ -785,7 +806,10 @@ async def main(args) -> int:
     uplink = UplinkCharacteristic(on_write)
     service = GattService([UPLINK_PATH, DOWNLINK_PATH])
     adv = Advertisement(short)
-    server_info: dict = {"short_name": short, "address": "", "hostname": socket.gethostname()}
+    server_info: dict = {
+        "short_name": short, "address": "", "hostname": socket.gethostname(),
+        "ble_status": "unknown", "ble_error": "",
+    }
     bus = None
     http_server = None
     tasks: list[asyncio.Task] = []
@@ -816,18 +840,21 @@ async def main(args) -> int:
             "RegisterApplication", "oa{sv}", [APP_PATH, {}],
         )
         log("GATT 服务已注册")
+        ble_error = ""
         try:
-            await dbus_call(
-                bus, "org.bluez", args.adapter, "org.bluez.LEAdvertisingManager1",
-                "RegisterAdvertisement", "oa{sv}", [ADV_PATH, {}],
-            )
+            await register_advertisement(bus, args.adapter)
+            log("BLE 广播已启动")
         except Exception as exc:
-            log(f"注册 BLE 广播失败：{exc}")
+            ble_error = str(exc)
+            log("BLE 广播未启动：")
+            for line in ble_error.splitlines():
+                log(f"  {line}")
             log(f"适配器状态：{await describe_adapter(bus, args.adapter)}")
             log("可尝试：sudo systemctl restart bluetooth；"
                 "sudo rfkill unblock bluetooth；sudo hciconfig <hciX> reset")
-            raise
-        log("BLE 广播已启动")
+            log("中心继续运行：本机控制台可用，手机暂时无法连接。")
+        server_info["ble_status"] = "failed" if ble_error else "ok"
+        server_info["ble_error"] = ble_error
 
         cert, key = ensure_certs()
         http_server = make_http_server(protocol_hub, args.port, cert, key, loop,
@@ -842,7 +869,10 @@ async def main(args) -> int:
             log(f"配对码: {protocol_hub.token}")
         if not WEB_DIST.exists():
             log("警告：未找到 client/web/dist，手机页面不可用")
-        log("手机蓝牙列表里选择 " + short + "（Linux 广播名）")
+        if ble_error:
+            log("BLE 广播不可用；本机控制台仍可打开，手机暂时无法发现此中心")
+        else:
+            log("手机蓝牙列表里选择 " + short + "（Linux 广播名）")
 
         async def read_loop():
             while True:
