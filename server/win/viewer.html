@@ -110,9 +110,9 @@
   textarea:focus { border-color:var(--primary); }
   .hint { font-size:10.5px;color:var(--dim);margin-top:7px;display:flex;justify-content:space-between;gap:10px; }
   .hint .warn { color:var(--warn); }
-  .site-links { display:flex;justify-content:center;gap:8px;margin-top:4px;
+  .site-links { display:flex;flex-wrap:wrap;justify-content:center;gap:2px 8px;margin-top:4px;
     font-size:11px;color:var(--dim); }
-  .site-links a { color:var(--dim);text-decoration:none;padding:2px 4px;border-radius:4px; }
+  .site-links a { color:var(--dim);text-decoration:none;padding:3px 6px;border-radius:4px; }
   .site-links a:hover, .site-links a:focus-visible { color:var(--primary2);text-decoration:underline; }
   @media(max-width:700px){ header{padding:10px 14px;} .linkbar{padding:6px 14px;} .messages{padding:14px;}
     .composer{padding:10px 14px calc(10px + env(safe-area-inset-bottom));} .sub{display:none;}
