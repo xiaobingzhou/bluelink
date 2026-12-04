@@ -307,6 +307,11 @@ class Advertisement(ServiceInterface):
     def __init__(self, local_name: str):
         super().__init__("org.bluez.LEAdvertisement1")
         self._local_name = local_name
+        self._on_release = None
+
+    def set_release_callback(self, callback) -> None:
+        """BlueZ 释放广播时回调（连接占用/适配器重启等场景需要自动重注册）。"""
+        self._on_release = callback
 
     @dbus_property(access=PropertyAccess.READ)
     def Type(self) -> "s":
@@ -323,6 +328,8 @@ class Advertisement(ServiceInterface):
     @dbus_method("Release")
     def release(self) -> "":
         log("BlueZ 已释放广播对象")
+        if self._on_release is not None:
+            self._on_release()
 
 
 async def dbus_call(
@@ -813,6 +820,38 @@ async def main(args) -> int:
     bus = None
     http_server = None
     tasks: list[asyncio.Task] = []
+    adv_event = asyncio.Event()
+    shutting_down = False
+
+    def on_adv_released():
+        """BlueZ 释放广播（例如适配器被其他连接占用）后触发自动重注册。"""
+        if shutting_down:
+            return
+        log("广播被释放，准备重新注册...")
+        server_info["ble_status"] = "released"
+        server_info["ble_error"] = "BlueZ 已释放广播对象（适配器可能被其他连接占用）"
+        adv_event.set()
+
+    adv.set_release_callback(on_adv_released)
+
+    async def advertising_watchdog():
+        while True:
+            await adv_event.wait()
+            adv_event.clear()
+            while not shutting_down:
+                try:
+                    await register_advertisement(bus, args.adapter)
+                    server_info["ble_status"] = "ok"
+                    server_info["ble_error"] = ""
+                    log("BLE 广播已启动（重新注册）")
+                    break
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    server_info["ble_status"] = "failed"
+                    server_info["ble_error"] = str(exc)
+                    log(f"BLE 广播重新注册失败：{exc}；5 秒后重试")
+                    await asyncio.sleep(5)
     try:
         bus = await connect_bus(args.dbus_address)
         log(f"D-Bus 已连接：{bus.unique_name}")
@@ -891,6 +930,7 @@ async def main(args) -> int:
         tasks = [
             asyncio.create_task(read_loop()),
             asyncio.create_task(heartbeat_loop()),
+            asyncio.create_task(advertising_watchdog()),
         ]
         log("等待设备连接... (Ctrl+C 退出)")
         await asyncio.Event().wait()
@@ -905,6 +945,7 @@ async def main(args) -> int:
         log("        4) 适配器支持 BLE Peripheral 广播角色。")
         return 1
     finally:
+        shutting_down = True
         for task in tasks:
             task.cancel()
         if tasks:

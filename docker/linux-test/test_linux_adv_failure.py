@@ -25,7 +25,7 @@ sys.path.insert(0, str(REPO / "server" / "linux"))
 
 import server as srv  # noqa: E402
 
-from dbus_fast import BusType, DBusError, NameFlag  # noqa: E402
+from dbus_fast import BusType, DBusError, Message, MessageType, NameFlag  # noqa: E402
 from dbus_fast.aio import MessageBus  # noqa: E402
 from dbus_fast.service import ServiceInterface, dbus_method  # noqa: E402
 
@@ -49,7 +49,8 @@ class FailingAdvertisingManager(ServiceInterface):
     @dbus_method("RegisterAdvertisement")
     async def register_advertisement(self, adv: "o", options: "a{sv}") -> "":
         self.state["attempts"] = self.state.get("attempts", 0) + 1
-        raise DBusError("org.bluez.Error.Failed", "Failed to register advertisement")
+        if self.state.get("fail", True):
+            raise DBusError("org.bluez.Error.Failed", "Failed to register advertisement")
 
 
 def read_log(path: Path) -> str:
@@ -121,6 +122,32 @@ async def main() -> int:
         assert snap["advertising"] is False, snap
         assert "org.bluez.Error.Failed" in snap["ble_error"], snap
         print("PASS /api/messages 暴露 ble_status=failed、advertising=false 与失败原因")
+
+        # 模拟 BlueZ 释放广播（设备连接占用/适配器重启）后自动重注册
+        state["fail"] = False
+        owner = await bus.call(Message(
+            destination="org.freedesktop.DBus", path="/org/freedesktop/DBus",
+            interface="org.freedesktop.DBus", member="GetNameOwner",
+            signature="s", body=[srv.BUS_NAME],
+        ))
+        assert owner.message_type != MessageType.ERROR, owner
+        reply = await bus.call(Message(
+            destination=owner.body[0], path=srv.ADV_PATH,
+            interface="org.bluez.LEAdvertisement1", member="Release",
+        ))
+        assert reply.message_type != MessageType.ERROR, reply
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            text = read_log(log_path)
+            if "BLE 广播已启动（重新注册）" in text:
+                break
+            await asyncio.sleep(0.1)
+        assert "BLE 广播已启动（重新注册）" in text, text
+        with urllib.request.urlopen(req, context=ctx, timeout=5) as resp:
+            snap = json.loads(resp.read().decode("utf-8"))
+        assert snap["server"]["ble_status"] == "ok", snap
+        assert snap["advertising"] is True, snap
+        print("PASS 广播被释放后自动重注册，状态恢复 ok")
     finally:
         stop_server(proc)
         log.close()
