@@ -136,6 +136,14 @@ def to_buffer(data: bytes):
     return writer.detach_buffer()
 
 
+def value_bytes(args) -> bytes:
+    """WinRT 的 GattValueChangedEventArgs 属性是 characteristic_value。"""
+    value = getattr(args, "characteristic_value", None)
+    if value is None:
+        value = getattr(args, "value", None)
+    return bytes(value) if value is not None else b""
+
+
 class WinRTTransport:
     def __init__(self) -> None:
         self._device = None
@@ -181,8 +189,7 @@ class WinRTTransport:
 
         def on_value_changed(sender, args):
             try:
-                value = args.value
-                data = bytes(value) if value is not None else b""
+                data = value_bytes(args)
                 if self._callback and data:
                     self._callback(data)
             except Exception as exc:

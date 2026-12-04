@@ -42,10 +42,18 @@ class FakeCharacteristic:
     def add_value_changed(self, callback):
         self.callback = callback
 
+    def remove_value_changed(self, token):
+        pass
+
     async def write_client_characteristic_configuration_descriptor_with_result_async(
         self, value
     ):
         return Result()
+
+
+class FakeArgs:
+    def __init__(self, data):
+        self.characteristic_value = data
 
 
 class FakeService:
@@ -84,9 +92,13 @@ async def main() -> int:
         assert transport.connected
         assert transport._uplink is not None
         assert transport._downlink is not None
+        frames = []
+        transport.on_frame(frames.append)
+        transport._value_handler(None, FakeArgs(b"\x00\x01\x02"))
+        assert frames == [b"\x00\x01\x02"], frames
     finally:
         t.BluetoothLEDevice = original
-    print("PASS winrt_transport: 特征查找走 get_characteristics_for_uuid_async")
+    print("PASS winrt_transport: 特征查找/通知取值走正确 WinRT API")
     return 0
 
 
