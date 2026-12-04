@@ -9,6 +9,8 @@ Win / Linux / Android 手机 / Android 平板四台设备，只用蓝牙互通�
 
 手机用任意网络打开该地址即可（首次加载后 PWA 离线可用），数据全程走蓝牙。
 
+PWA 和控制台底部都提供「GitHub 项目 / GitHub Pages 网页版」入口，放在发送区下方，避免打断连接和发送主流程。
+
 ## 下载即用（Windows 中心）
 
 从 [Releases](https://github.com/xiaobingzhou/bluelink/releases/latest) 下载

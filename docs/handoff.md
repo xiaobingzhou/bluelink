@@ -51,10 +51,10 @@ UOS 真机目前验证到：D-Bus、BlueZ 权限、GATT 服务注册都成功，
 | 包 | sha256 |
 |---|---|
 | `build/bluelink-client-v0.5.0-windows-x64-fix4.zip` | `7d7a6423f5e48420ae22b99ce30f0c565a85c6ab7cf9635f7e4c80095e466827` |
-| `build/bluelink-server-v0.5.0-windows-x64-fix3.zip` | `c5d51d507f3a8bb281ef28edd30726d1f899adf9581a4ff80058107f8e77e5e4` |
+| `build/bluelink-server-v0.5.0-windows-x64-fix4.zip` | `fe3c5b814fe3f234329ab583e043b63b1aaf6b10badc025508d8e84a0e3f4f72` |
 
 - fix4 Client 含 WinRT 下行通知修复（`characteristic_value`）、通知 handler 保活、`client.log`。
-- fix3 Server 含 `server.log`、控制台自定义设备名显示。
+- fix4 Server 含 `server.log`、控制台自定义设备名显示、控制台/PWA 的 GitHub 项目与 Pages 入口。
 - 真机验证通过后，再统一重打四包并发下一个 patch 版本；不要用这些本地包覆盖 v0.5.0 Release。
 
 ## 3. 包结构与运行时
@@ -166,6 +166,7 @@ bluelink_client/
 - Vite + Web Bluetooth，由 GitHub Pages 和中心 9443 同时提供。
 - 已支持本地回显、消息状态/重试、文件进度/取消、会话过滤、复制、改名、`icon.svg`。
 - `npm run build` 产出 `dist/`（gitignore）；Pages workflow 自动构建部署。
+- PWA 与控制台底部都有 GitHub 项目 / GitHub Pages 入口，放在发送区下方，保持主流程优先。
 
 ### Android
 
