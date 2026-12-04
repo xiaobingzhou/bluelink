@@ -39,7 +39,7 @@ GATT 服务已注册
 
 ## 2. 更新 server.py
 
-> Gitee 镜像尚未更新，**只用 GitHub**。
+> GitHub / Gitee 均已同步；下面的命令用 GitHub（国内可走代理）。
 
 ```bash
 cd /data/software/bluelink_server
