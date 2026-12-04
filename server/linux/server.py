@@ -57,7 +57,7 @@ from guide import qr_svg  # noqa: E402
 MSG = SimpleNamespace(**MSG_DICT)
 
 try:
-    from dbus_fast import BusType, Message, MessageType, NameFlag
+    from dbus_fast import BusType, Message, MessageType, NameFlag, Variant
     from dbus_fast.aio import MessageBus
     from dbus_fast.service import (
         PropertyAccess,
@@ -344,13 +344,63 @@ async def read_adapter_address(bus: MessageBus, adapter: str) -> str:
     """读取适配器蓝牙地址；失败返回空串（只用于展示）。"""
     try:
         body = await dbus_call(
-            bus, adapter, "org.freedesktop.DBus.Properties", "Get",
+            bus, "org.bluez", adapter, "org.freedesktop.DBus.Properties", "Get",
             "ss", ["org.bluez.Adapter1", "Address"],
         )
         value = body[0] if body else ""
         return str(getattr(value, "value", value))
     except Exception:
         return ""
+
+
+async def read_adapter_props(bus: MessageBus, adapter: str) -> dict:
+    body = await dbus_call(
+        bus, "org.bluez", adapter, "org.freedesktop.DBus.Properties", "GetAll",
+        "s", ["org.bluez.Adapter1"],
+    )
+    return body[0] if body else {}
+
+
+async def ensure_adapter_powered(bus: MessageBus, adapter: str) -> None:
+    """适配器未开启时尝试 power on（BlueZ 注册广播要求 Powered=true）。"""
+    props = await read_adapter_props(bus, adapter)
+    if bool(_opt_value(props, "Powered", False)):
+        return
+    log("蓝牙适配器未开启，尝试 power on ...")
+    await dbus_call(
+        bus, "org.bluez", adapter, "org.freedesktop.DBus.Properties", "Set",
+        "ssv", ["org.bluez.Adapter1", "Powered", Variant("b", True)],
+    )
+    for _ in range(10):
+        await asyncio.sleep(0.2)
+        props = await read_adapter_props(bus, adapter)
+        if bool(_opt_value(props, "Powered", False)):
+            log("蓝牙适配器已开启")
+            return
+    raise RuntimeError("蓝牙适配器仍处于关闭状态（可能被 rfkill 阻止）")
+
+
+async def describe_adapter(bus: MessageBus, adapter: str) -> str:
+    """注册广播失败时输出关键状态，便于区分权限/电源/能力问题。"""
+    parts: list[str] = []
+    try:
+        props = await read_adapter_props(bus, adapter)
+        parts.append(f"Powered={bool(_opt_value(props, 'Powered', False))}")
+        parts.append(f"Address={_opt_value(props, 'Address', '?')}")
+        parts.append(f"Discoverable={bool(_opt_value(props, 'Discoverable', False))}")
+    except Exception as exc:
+        parts.append(f"Adapter1 读取失败: {exc}")
+    try:
+        adv = (await dbus_call(
+            bus, "org.bluez", adapter, "org.freedesktop.DBus.Properties", "GetAll",
+            "s", ["org.bluez.LEAdvertisingManager1"],
+        ))[0]
+        for key in ("SupportedInstances", "ActiveInstances", "SupportedIncludes"):
+            if key in adv:
+                parts.append(f"{key}={_opt_value(adv, key)}")
+    except Exception as exc:
+        parts.append(f"LEAdvertisingManager1 读取失败: {exc}")
+    return "  ".join(parts)
 
 
 async def connect_bus(address: str | None) -> MessageBus:
@@ -408,10 +458,7 @@ async def run_doctor(args) -> int:
 
     if bus is not None:
         try:
-            props = (await dbus_call(
-                bus, args.adapter, "org.freedesktop.DBus.Properties", "GetAll",
-                "s", ["org.bluez.Adapter1"],
-            ))[0]
+            props = await read_adapter_props(bus, args.adapter)
             powered = bool(_opt_value(props, "Powered", False))
             address = str(_opt_value(props, "Address", "") or "")
             alias = str(_opt_value(props, "Alias", "") or "")
@@ -424,16 +471,18 @@ async def run_doctor(args) -> int:
 
         try:
             adv = (await dbus_call(
-                bus, args.adapter, "org.freedesktop.DBus.Properties", "GetAll",
+                bus, "org.bluez", args.adapter, "org.freedesktop.DBus.Properties", "GetAll",
                 "s", ["org.bluez.LEAdvertisingManager1"],
             ))[0]
             supported = _opt_value(adv, "SupportedInstances", None)
             active = _opt_value(adv, "ActiveInstances", None)
+            includes = _opt_value(adv, "SupportedIncludes", None)
             if supported == 0:
                 report.bad("适配器不支持 BLE 广播", "SupportedInstances=0，换适配器或换机器。")
             else:
                 report.good("BLE 广播接口可用",
-                            f"SupportedInstances={supported}  ActiveInstances={active}")
+                            f"SupportedInstances={supported}  ActiveInstances={active}  "
+                            f"SupportedIncludes={includes}")
         except Exception as exc:
             report.bad("缺少 LEAdvertisingManager1", f"{args.adapter}: {exc}")
 
@@ -743,6 +792,10 @@ async def main(args) -> int:
     try:
         bus = await connect_bus(args.dbus_address)
         log(f"D-Bus 已连接：{bus.unique_name}")
+        try:
+            await ensure_adapter_powered(bus, args.adapter)
+        except Exception as exc:
+            log(f"开启适配器失败：{exc}（继续尝试注册广播）")
         server_info["address"] = await read_adapter_address(bus, args.adapter)
         if server_info["address"]:
             log(f"蓝牙地址: {server_info['address']}")
@@ -763,10 +816,17 @@ async def main(args) -> int:
             "RegisterApplication", "oa{sv}", [APP_PATH, {}],
         )
         log("GATT 服务已注册")
-        await dbus_call(
-            bus, "org.bluez", args.adapter, "org.bluez.LEAdvertisingManager1",
-            "RegisterAdvertisement", "oa{sv}", [ADV_PATH, {}],
-        )
+        try:
+            await dbus_call(
+                bus, "org.bluez", args.adapter, "org.bluez.LEAdvertisingManager1",
+                "RegisterAdvertisement", "oa{sv}", [ADV_PATH, {}],
+            )
+        except Exception as exc:
+            log(f"注册 BLE 广播失败：{exc}")
+            log(f"适配器状态：{await describe_adapter(bus, args.adapter)}")
+            log("可尝试：sudo systemctl restart bluetooth；"
+                "sudo rfkill unblock bluetooth；sudo hciconfig <hciX> reset")
+            raise
         log("BLE 广播已启动")
 
         cert, key = ensure_certs()
