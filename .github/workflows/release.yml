@@ -23,6 +23,7 @@ jobs:
     runs-on: windows-latest
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
+      PYTHONUTF8: '1'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -96,6 +97,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
+      PYTHONUTF8: '1'
     steps:
       - uses: actions/checkout@v7
         with:
