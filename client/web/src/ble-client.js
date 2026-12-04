@@ -45,7 +45,9 @@ export class BleClient {
     this.downBuffer = new Map();
     this.seen = new Set();
     this.historySeen = new Set();
-    this.outgoing = new Map();       // id -> {conv, delivered, total}
+    this.outgoing = new Map();       // id -> {conv, delivered, total, message, state}
+    this.sending = new Map();        // transfer_id -> job meta（我发出的文件）
+    this.cancelled = new Set();      // transfer_id（已请求取消）
     this.incoming = new Map();       // transfer_id -> {meta, parts, last}
     this.acceptWaiters = new Map();  // transfer_id -> resolve(have)
     this.doneWaiters = new Map();    // transfer_id -> resolve(ok)
@@ -121,8 +123,9 @@ export class BleClient {
       this.connected = true;
       this.onState('connected');
       this.log('已连接到服务端');
-      this.sendHello();
+      await this.sendHello();
       this.startHeartbeat();
+      await this.flushQueue();
     } catch (e) {
       this.onState('disconnected');
       this.log('连接失败: ' + BleClient.friendly(e));
@@ -135,11 +138,20 @@ export class BleClient {
     this.manualDisconnect = true;
     this.connected = false;
     this.downBuffer.clear();
-    this.incoming.clear();
+    this.failIncoming('连接已断开');
     this.stopHeartbeat();
     this.onState('disconnected');
     this.log('已断开');
     try { this.device?.gatt?.disconnect(); } catch {}
+  }
+
+  failIncoming(reason) {
+    for (const [tid, job] of this.incoming) {
+      this.onTransfer('state', { transfer_id: tid, state: 'failed',
+        conversation: job.conv, name: job.name, size: job.size, total: job.count,
+        direction: 'in', peer_id: job.from, error: reason });
+    }
+    this.incoming.clear();
   }
 
   onDrop() {
@@ -147,7 +159,7 @@ export class BleClient {
     if (!this.connected) return;
     this.connected = false;
     this.downBuffer.clear();
-    this.incoming.clear();
+    this.failIncoming('连接已断开');
     this.onState('disconnected');
     this.log('蓝牙断开');
     this.stopHeartbeat();
@@ -169,8 +181,9 @@ export class BleClient {
       this.connected = true;
       this.onState('connected');
       this.log('已重连');
-      this.sendHello();
+      await this.sendHello();
       this.startHeartbeat();
+      await this.flushQueue();
     } catch (e) {
       this.log('重连失败，稍后重试: ' + BleClient.friendly(e));
       setTimeout(() => this.reconnect(), 3000);
@@ -258,6 +271,7 @@ export class BleClient {
         const key = `${convId(this.devId, item.src, item.dst)}:${item.src}:${item.id}`;
         if (this.historySeen.has(key) || this.seen.has(key)) continue;
         this.historySeen.add(key);
+        item.history = true;
         this.onMessage(item);
       }
       return;
@@ -266,16 +280,20 @@ export class BleClient {
       const out = this.outgoing.get(msg.data?.ref);
       if (out) {
         out.total = msg.data.total || out.total;
-        this.onStatus(out.conv, msg.data.ref, 'accepted', out.delivered, out.total);
+        out.state = 'accepted';
+        this.onStatus(out.conv, msg.data.ref, 'accepted', out.delivered, out.total, '');
       }
       return;
     }
     if (msg.type === MSG.RECEIPT) {
       const out = this.outgoing.get(msg.data?.ref);
       if (out) {
-        if (msg.data.state === 'delivered') out.delivered += 1;
-        const state = out.delivered >= Math.max(out.total, 1) ? 'delivered' : msg.data.state;
-        this.onStatus(out.conv, msg.data.ref, state, out.delivered, out.total);
+        const state = msg.data.state || 'delivered';
+        if (state === 'delivered') out.delivered += 1;
+        out.state = state === 'delivered'
+          ? (out.delivered >= Math.max(out.total, 1) ? 'delivered' : 'accepted')
+          : state;
+        this.onStatus(out.conv, msg.data.ref, out.state, out.delivered, out.total, '');
       }
       return;
     }
@@ -310,7 +328,17 @@ export class BleClient {
       return;
     }
     if (msg.type === MSG.TRANSFER_CANCEL) {
-      this.incoming.delete(msg.data?.transfer_id);
+      const tid = msg.data?.transfer_id;
+      if (!tid) return;
+      const inc = this.incoming.get(tid);
+      if (inc) {
+        this.incoming.delete(tid);
+        this.onTransfer('state', { transfer_id: tid, state: 'cancelled',
+          conversation: inc.conv, name: inc.name, size: inc.size, total: inc.count,
+          direction: 'in', peer_id: inc.from });
+      } else {
+        this.cancelled.add(tid);
+      }
       return;
     }
     if (msg.type === MSG.ERROR) {
@@ -362,63 +390,183 @@ export class BleClient {
     } });
   }
 
-  sendText(text, dst = '*') {
+  setName(name) {
+    const clean = String(name || '').trim().replace(/[\\/:*?"<>|]/g, '').slice(0, 24);
+    if (!clean) return false;
+    this.name = clean;
+    localStorage.setItem('bluelink-client-name', clean);
+    if (this.connected) this.send({ type: MSG.PROFILE, data: { name: clean } });
+    return true;
+  }
+
+  async sendText(text, dst = '*') {
     const id = newId('m');
     const conv = convId(this.devId, this.devId, dst);
-    this.outgoing.set(id, { conv, delivered: 0, total: dst === '*' ? 0 : 1 });
-    this.onStatus(conv, id, 'queued', 0, dst === '*' ? 0 : 1);
-    return this.send({ type: MSG.TEXT, id, dst, data: { text } });
+    const msg = { type: MSG.TEXT, v: PROTOCOL_VERSION, id, src: this.devId, dst,
+      ts: Date.now(), seq: 0, data: { text } };
+    const out = { conv, delivered: 0, total: dst === '*' ? 0 : 1, message: msg, state: 'queued' };
+    this.outgoing.set(id, out);
+    // 本地回显：UI 用同一个 id 显示自己的消息，后续状态按 id 更新。
+    this.onMessage(msg);
+    this.onStatus(conv, id, 'queued', 0, out.total, '');
+    if (!this.connected) return false;
+    return this._sendQueued(id, out);
+  }
+
+  async _sendQueued(id, out) {
+    out.state = 'sending';
+    this.onStatus(out.conv, id, 'sending', out.delivered, out.total, '');
+    const ok = await this.send(out.message);
+    if (!ok) {
+      out.state = 'queued';
+      this.onStatus(out.conv, id, 'queued', out.delivered, out.total, '未连接');
+      return false;
+    }
+    return true;
+  }
+
+  async retryText(id) {
+    const out = this.outgoing.get(id);
+    if (!out) return false;
+    out.delivered = 0;
+    out.state = 'queued';
+    this.onStatus(out.conv, id, 'queued', 0, out.total, '');
+    if (!this.connected) return false;
+    return this._sendQueued(id, out);
+  }
+
+  async flushQueue() {
+    for (const [id, out] of this.outgoing) {
+      if (out.state !== 'queued') continue;
+      if (!await this._sendQueued(id, out)) break;
+    }
   }
 
   async sendFile(file, onProgress, dst = '*') {
     if (!this.connected) throw new Error('未连接服务端');
     if (file.size > 20 * 1024 * 1024) throw new Error('文件超过 20MB');
-    const buffer = await file.arrayBuffer();
-    const bytes = new Uint8Array(buffer);
-    let binary = '';
-    for (let i = 0; i < bytes.length; i += 8192) {
-      binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
-    }
-    const b64 = btoa(binary);
-    let sha256 = '';
-    if (crypto.subtle) {
-      const digest = await crypto.subtle.digest('SHA-256', bytes);
-      sha256 = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
-    }
-    const chunk = TRANSFER_CHUNK_DEFAULT;
-    const chunkB64 = Math.ceil(chunk * 4 / 3);
-    const parts = [];
-    for (let i = 0; i < b64.length; i += chunkB64) parts.push(b64.slice(i, i + chunkB64));
     const tid = newId('t');
     const conv = dst === '*' ? '*' : convId(this.devId, this.devId, dst);
-    this.onTransfer('state', { transfer_id: tid, state: 'queued', conversation: conv, name: file.name });
-    const accepted = new Promise(resolve => this.acceptWaiters.set(tid, resolve));
-    if (!await this.send({ type: MSG.TRANSFER_OFFER, dst, data: {
-      transfer_id: tid, dst, name: file.name, mime: file.type || 'application/octet-stream',
-      size: file.size, sha256, chunk_size: chunk, total: parts.length,
-    } })) throw new Error('连接已断开');
-    let have = [];
-    try { have = await Promise.race([accepted, new Promise(r => setTimeout(() => r([]), 10000))]) || []; }
-    catch { have = []; }
-    const skip = new Set(Array.isArray(have) ? have : []);
-    this.onTransfer('state', { transfer_id: tid, state: 'sending', conversation: conv, name: file.name });
-    for (let i = 0; i < parts.length; i++) {
-      if (skip.has(i)) continue;
-      const ok = await this.send({ type: MSG.TRANSFER_CHUNK, dst, data: {
-        transfer_id: tid, index: i, data: parts[i],
-      } });
-      if (!ok) throw new Error('连接已断开');
-      if (onProgress) onProgress(Math.round((i + 1) / parts.length * 100));
-      this.onTransfer('progress', { transfer_id: tid, sent: i + 1, total: parts.length, conversation: conv });
+    const meta = {
+      transfer_id: tid, conversation: conv, name: file.name, size: file.size,
+      total: 0, direction: 'out', peer_id: dst, state: 'queued', error: '',
+    };
+    this.sending.set(tid, meta);
+    this.onTransfer('state', { ...meta });
+    try {
+      const buffer = await file.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      let binary = '';
+      for (let i = 0; i < bytes.length; i += 8192) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+      }
+      const b64 = btoa(binary);
+      let sha256 = '';
+      if (crypto.subtle) {
+        const digest = await crypto.subtle.digest('SHA-256', bytes);
+        sha256 = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+      }
+      const chunk = TRANSFER_CHUNK_DEFAULT;
+      const chunkB64 = Math.ceil(chunk * 4 / 3);
+      const parts = [];
+      for (let i = 0; i < b64.length; i += chunkB64) parts.push(b64.slice(i, i + chunkB64));
+      meta.total = parts.length;
+      if (this.cancelled.has(tid)) { this.markCancelled(tid); return tid; }
+      const accepted = new Promise(resolve => this.acceptWaiters.set(tid, resolve));
+      if (!await this.send({ type: MSG.TRANSFER_OFFER, dst, data: {
+        transfer_id: tid, dst, name: file.name, mime: file.type || 'application/octet-stream',
+        size: file.size, sha256, chunk_size: chunk, total: parts.length,
+      } })) throw new Error('连接已断开');
+      if (this.cancelled.has(tid)) {
+        await this.send({ type: MSG.TRANSFER_CANCEL, dst, data: { transfer_id: tid } });
+        this.markCancelled(tid);
+        return tid;
+      }
+      let have = [];
+      try { have = await Promise.race([accepted, new Promise(r => setTimeout(() => r([]), 10000))]) || []; }
+      catch { have = []; }
+      this.acceptWaiters.delete(tid);
+      if (this.cancelled.has(tid)) { this.markCancelled(tid); return tid; }
+      const skip = new Set(Array.isArray(have) ? have : []);
+      meta.state = 'sending';
+      this.onTransfer('state', { ...meta });
+      for (let i = 0; i < parts.length; i++) {
+        if (this.cancelled.has(tid)) { this.markCancelled(tid); return tid; }
+        if (skip.has(i)) continue;
+        const ok = await this.send({ type: MSG.TRANSFER_CHUNK, dst, data: {
+          transfer_id: tid, index: i, data: parts[i],
+        } });
+        if (!ok) throw new Error('连接已断开');
+        if (onProgress) onProgress(Math.round((i + 1) / parts.length * 100));
+        this.onTransfer('progress', { transfer_id: tid, sent: i + 1, total: parts.length, conversation: conv });
+      }
+      if (this.cancelled.has(tid)) { this.markCancelled(tid); return tid; }
+      const done = new Promise(resolve => this.doneWaiters.set(tid, resolve));
+      await this.send({ type: MSG.TRANSFER_DONE, dst, data: { transfer_id: tid } });
+      let ok = false;
+      try { ok = await Promise.race([done, new Promise(r => setTimeout(() => r(false), 120000))]); }
+      catch { ok = false; }
+      this.doneWaiters.delete(tid);
+      if (this.cancelled.has(tid)) { this.markCancelled(tid); return tid; }
+      meta.state = ok ? 'done' : 'failed';
+      meta.error = ok ? '' : '接收方未确认';
+      this.sending.delete(tid);
+      this.onTransfer('state', { ...meta });
+      if (!ok) throw new Error(meta.error);
+      return tid;
+    } catch (e) {
+      if (this.cancelled.has(tid)) { this.markCancelled(tid); return tid; }
+      const job = this.sending.get(tid);
+      if (job) {
+        job.state = 'failed';
+        job.error = e.message || String(e);
+        this.sending.delete(tid);
+        this.onTransfer('state', { ...job });
+      }
+      throw e;
     }
-    const done = new Promise(resolve => this.doneWaiters.set(tid, resolve));
-    await this.send({ type: MSG.TRANSFER_DONE, dst, data: { transfer_id: tid } });
-    let ok = false;
-    try { ok = await Promise.race([done, new Promise(r => setTimeout(() => r(false), 120000))]); }
-    catch { ok = false; }
-    this.onTransfer('state', { transfer_id: tid, state: ok ? 'done' : 'failed', conversation: conv, name: file.name });
-    if (!ok) throw new Error('接收方未确认');
-    return tid;
+  }
+
+  markCancelled(tid) {
+    const job = this.sending.get(tid);
+    this.cancelled.delete(tid);
+    if (!job) return;
+    job.state = 'cancelled';
+    job.error = '';
+    this.sending.delete(tid);
+    this.onTransfer('state', { ...job });
+  }
+
+  async cancelTransfer(tid) {
+    const job = this.sending.get(tid);
+    if (job) {
+      if (['done', 'cancelled', 'failed'].includes(job.state)) return false;
+      this.cancelled.add(tid);
+      const accept = this.acceptWaiters.get(tid);
+      if (accept) { this.acceptWaiters.delete(tid); accept([]); }
+      const done = this.doneWaiters.get(tid);
+      if (done) { this.doneWaiters.delete(tid); done(false); }
+      job.state = 'cancelled';
+      job.error = '';
+      this.sending.delete(tid);
+      this.onTransfer('state', { ...job });
+      await this.send({ type: MSG.TRANSFER_CANCEL, dst: job.peer_id, data: { transfer_id: tid } });
+      return true;
+    }
+    const inc = this.incoming.get(tid);
+    if (inc) {
+      this.incoming.delete(tid);
+      this.onTransfer('state', { transfer_id: tid, state: 'cancelled',
+        conversation: inc.conv, name: inc.name, size: inc.size, total: inc.count,
+        direction: 'in', peer_id: inc.from });
+      await this.send({ type: MSG.TRANSFER_CANCEL, dst: inc.from, data: { transfer_id: tid } });
+      return true;
+    }
+    return false;
+  }
+
+  activeTransferCount() {
+    return this.sending.size + this.incoming.size;
   }
 
   // ---- 接收 ----
@@ -426,11 +574,14 @@ export class BleClient {
     const d = msg.data || {};
     const tid = d.transfer_id;
     if (!tid) return;
+    const conv = msg.dst === '*' ? '*' : convId(this.devId, msg.src, msg.dst);
     this.incoming.set(tid, {
       name: d.name || 'file.bin', size: d.size || 0, sha256: d.sha256 || '',
-      count: d.total || 0, parts: new Map(), from: msg.src, conv: msg.conversation || '*', last: Date.now(),
+      count: d.total || 0, parts: new Map(), from: msg.src, conv, last: Date.now(),
     });
-    this.onTransfer('state', { transfer_id: tid, state: 'receiving', conversation: msg.conversation || '*', name: d.name });
+    this.onTransfer('state', { transfer_id: tid, state: 'receiving', conversation: conv,
+      name: d.name, size: d.size || 0, total: d.total || 0,
+      direction: 'in', peer_id: msg.src });
     this.send({ type: MSG.TRANSFER_ACCEPT, dst: msg.src, data: { transfer_id: tid, have: [] } });
   }
 
@@ -441,7 +592,8 @@ export class BleClient {
     entry.parts.set(d.index, d.data);
     entry.last = Date.now();
     this.onTransfer('progress', {
-      transfer_id: d.transfer_id, sent: entry.parts.size, total: entry.count, conversation: entry.conv,
+      transfer_id: d.transfer_id, sent: entry.parts.size, total: entry.count,
+      conversation: entry.conv, direction: 'in',
     });
     if (entry.parts.size === entry.count) this.finishIncoming(d.transfer_id);
   }
@@ -461,7 +613,9 @@ export class BleClient {
         ok = hex === entry.sha256;
       }
       this.incoming.delete(tid);
-      this.onTransfer('state', { transfer_id: tid, state: ok ? 'done' : 'failed', conversation: entry.conv, name: entry.name });
+      this.onTransfer('state', { transfer_id: tid, state: ok ? 'done' : 'failed',
+        conversation: entry.conv, name: entry.name, size: entry.size, total: entry.count,
+        direction: 'in', peer_id: entry.from, error: ok ? '' : '校验失败' });
       if (ok) this.onFile({ name: entry.name, size: entry.size, bytes, ok, blobId: tid });
       await this.send({ type: MSG.TRANSFER_DONE, dst: entry.from, data: { transfer_id: tid, ok } });
     } catch (e) {

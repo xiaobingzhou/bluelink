@@ -8,6 +8,7 @@ BlueLink Windows 客户端（免安装）
 4. 点「连接」。连上后：
    - 文本：输入并回车；「发送给」选「所有人」或某个在线设备 dev_id。
    - 文件：点「发文件」，≤20 MB，走 BLE 分片。
+   - 设备名：点窗口顶部的「设备名：…」，其他设备会同步看到新名字。
    - 收到的文件自动保存到 client\inbox\，不清理、不过期。
 5. 连不上时先自检：
    runtime\python.exe client\client.py --doctor

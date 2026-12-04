@@ -107,6 +107,8 @@ class ClientCore:
         self.sending: dict[str, TransferJob] = {}
         self._accept_waiters: dict[str, asyncio.Future] = {}
         self._done_waiters: dict[str, asyncio.Future] = {}
+        self.send_lock = asyncio.Lock()
+        self.cancelled: set[str] = set()
         self.last_down = time.monotonic()
         self._tasks: list[asyncio.Task] = []
         self._running = False
@@ -221,7 +223,9 @@ class ClientCore:
                 if key in self.history_seen or key in self.seen:
                     continue
                 self.history_seen.add(key)
-                self.on_message(old.to_dict())
+                item = old.to_dict()
+                item["history"] = True
+                self.on_message(item)
             return
         if msg.type == MSG.ACK:
             out = self.outgoing.get(str(msg.data.get("ref", "")))
@@ -288,34 +292,74 @@ class ClientCore:
     async def _send_now(self, msg: Message) -> bool:
         if not self.transport.connected:
             return False
-        if not msg.src:
-            msg.src = self.dev_id
-        if not msg.dst:
-            msg.dst = "*"
-        msg.v = PROTOCOL_VERSION
-        msg.ts = int(time.time() * 1000)
-        payload = msg.to_json()
-        for frame in frame_encode(payload, self.msg_id, 240):
-            await self.transport.write(frame)
-        self.msg_id = (self.msg_id + 1) & 0xFFFF or 1
-        return True
+        async with self.send_lock:
+            if not msg.src:
+                msg.src = self.dev_id
+            if not msg.dst:
+                msg.dst = "*"
+            msg.v = PROTOCOL_VERSION
+            msg.ts = int(time.time() * 1000)
+            payload = msg.to_json()
+            for frame in frame_encode(payload, self.msg_id, 240):
+                await self.transport.write(frame)
+            self.msg_id = (self.msg_id + 1) & 0xFFFF or 1
+            return True
+
+    async def set_name(self, name: str) -> bool:
+        self.name = name
+        if not self.transport.connected:
+            return False
+        return await self._send_now(Message(type=MSG.PROFILE, src=self.dev_id,
+                                            data={"name": name}))
 
     async def send_text(self, text: str, dst: str = "*") -> bool:
-        msg = Message(type=MSG.TEXT, src=self.dev_id, dst=dst, data={"text": text})
+        msg = Message(type=MSG.TEXT, src=self.dev_id, dst=dst,
+                      ts=int(time.time() * 1000), data={"text": text})
         conv = msg.conversation
         out = Outgoing(message=msg, conversation=conv, total=1 if dst != "*" else 0)
         self.outgoing[msg.id] = out
+        # 本地回显：UI 用同一个 id 显示自己的消息，后续状态按 id 更新。
+        self.on_message(msg.to_dict())
         self.on_status(conv, msg.id, "queued", 0, out.total)
         if not self.transport.connected:
             return False
         out.state = "sending"
         self.on_status(conv, msg.id, out.state, 0, out.total)
         try:
-            await self._send_now(msg)
+            ok = await self._send_now(msg)
         except Exception as exc:
             out.state = "failed"
             self.on_log(f"发送失败: {exc}")
             self.on_status(conv, msg.id, out.state, 0, out.total, str(exc))
+            return False
+        if not ok:
+            out.state = "queued"
+            self.on_status(conv, msg.id, out.state, 0, out.total, "未连接")
+            return False
+        return True
+
+    async def retry_text(self, msg_id: str) -> bool:
+        """重发一条失败/未送达的文本；消息 id 不变，服务端按 id 去重。"""
+        out = self.outgoing.get(msg_id)
+        if out is None:
+            return False
+        out.state = "queued"
+        out.delivered = 0
+        self.on_status(out.conversation, msg_id, "queued", 0, out.total)
+        if not self.transport.connected:
+            self.on_log("未连接：消息已排队，重连后自动发送")
+            return False
+        out.state = "sending"
+        self.on_status(out.conversation, msg_id, "sending", 0, out.total)
+        try:
+            ok = await self._send_now(out.message)
+        except Exception as exc:
+            out.state = "failed"
+            self.on_status(out.conversation, msg_id, "failed", 0, out.total, str(exc))
+            return False
+        if not ok:
+            out.state = "queued"
+            self.on_status(out.conversation, msg_id, "queued", 0, out.total, "未连接")
             return False
         return True
 
@@ -323,14 +367,23 @@ class ClientCore:
         for out in list(self.outgoing.values()):
             if out.state == "queued":
                 out.state = "sending"
+                self.on_status(out.conversation, out.message.id, "sending",
+                               out.delivered, out.total)
                 try:
-                    await self._send_now(out.message)
-                except Exception:
+                    ok = await self._send_now(out.message)
+                except Exception as exc:
+                    ok = False
+                    self.on_log(f"补发失败: {exc}")
+                if not ok:
                     out.state = "queued"
+                    self.on_status(out.conversation, out.message.id, "queued",
+                                   out.delivered, out.total, "未连接")
                     break
 
     # ------------------------------------------------------------------ 文件发送
     async def send_file(self, path: Path, dst: str = "*", on_progress=None) -> str:
+        if not self.transport.connected:
+            raise ConnectionError("未连接：请先连接服务端再发送文件")
         path = Path(path)
         data = path.read_bytes()
         if len(data) > BLE_FILE_LIMIT:
@@ -347,35 +400,65 @@ class ClientCore:
         )
         self.sending[tid] = job
         self.on_transfer("state", {"transfer_id": tid, "state": "queued",
-                                   "conversation": job.conversation, "name": job.name})
+                                   "conversation": job.conversation, "name": job.name,
+                                   "size": job.size, "total": total, "direction": "out",
+                                   "peer_id": dst})
         fut = asyncio.get_running_loop().create_future()
         self._accept_waiters[tid] = fut
-        await self._send_now(Message(type=MSG.TRANSFER_OFFER, src=self.dev_id, dst=dst, data={
+        sent = await self._send_now(Message(type=MSG.TRANSFER_OFFER, src=self.dev_id, dst=dst, data={
             "transfer_id": tid, "dst": dst, "name": job.name, "mime": job.mime,
             "size": job.size, "sha256": job.sha256, "chunk_size": chunk, "total": total,
         }))
+        if not sent:
+            self._accept_waiters.pop(tid, None)
+            job.state = "failed"
+            job.error = "未连接"
+            self.sending.pop(tid, None)
+            self.on_transfer("state", {"transfer_id": tid, "state": "failed",
+                                       "conversation": job.conversation, "name": job.name,
+                                       "size": job.size, "total": total, "direction": "out",
+                                       "peer_id": dst, "error": "未连接"})
+            raise ConnectionError("连接已断开：文件未发送")
+        if tid in self.cancelled:
+            await self._send_now(Message(type=MSG.TRANSFER_CANCEL, src=self.dev_id, dst=dst,
+                                         data={"transfer_id": tid}))
+            self._mark_cancelled(job)
+            return tid
         try:
             have = await asyncio.wait_for(fut, timeout=10)
         except asyncio.TimeoutError:
             have = set()
         self._accept_waiters.pop(tid, None)
+        if tid in self.cancelled:
+            self._mark_cancelled(job)
+            return tid
         job.state = "sending"
         self.on_transfer("state", {"transfer_id": tid, "state": "sending",
-                                   "conversation": job.conversation, "name": job.name})
+                                   "conversation": job.conversation, "name": job.name,
+                                   "size": job.size, "total": total, "direction": "out",
+                                   "peer_id": dst})
         try:
             for i in range(total):
+                if tid in self.cancelled:
+                    self._mark_cancelled(job)
+                    return tid
                 if i in have:
                     continue
                 chunk_data = data[i * chunk:(i + 1) * chunk]
-                await self._send_now(Message(type=MSG.TRANSFER_CHUNK, src=self.dev_id, dst=dst, data={
+                ok_sent = await self._send_now(Message(type=MSG.TRANSFER_CHUNK, src=self.dev_id, dst=dst, data={
                     "transfer_id": tid, "index": i,
                     "data": base64.b64encode(chunk_data).decode("ascii"),
                 }))
+                if not ok_sent:
+                    raise ConnectionError("连接已断开")
                 job.have.add(i)
                 if on_progress:
                     on_progress(int((i + 1) * 100 / total))
                 self.on_transfer("progress", {"transfer_id": tid, "sent": i + 1,
                                               "total": total, "conversation": job.conversation})
+            if tid in self.cancelled:
+                self._mark_cancelled(job)
+                return tid
             done_fut = asyncio.get_running_loop().create_future()
             self._done_waiters[tid] = done_fut
             await self._send_now(Message(type=MSG.TRANSFER_DONE, src=self.dev_id, dst=dst, data={
@@ -386,18 +469,86 @@ class ClientCore:
             except asyncio.TimeoutError:
                 ok = False
             self._done_waiters.pop(tid, None)
+            if tid in self.cancelled:
+                self._mark_cancelled(job)
+                return tid
             job.state = "done" if ok else "failed"
             job.error = "" if ok else "接收方未确认"
+            self.sending.pop(tid, None)
             self.on_transfer("state", {"transfer_id": tid, "state": job.state,
                                        "conversation": job.conversation, "name": job.name,
-                                       "error": job.error})
+                                       "size": job.size, "total": total, "direction": "out",
+                                       "peer_id": dst, "error": job.error})
         except Exception as exc:
+            if tid in self.cancelled:
+                self._mark_cancelled(job)
+                return tid
             job.state = "failed"
             job.error = str(exc)
+            self.sending.pop(tid, None)
             self.on_transfer("state", {"transfer_id": tid, "state": "failed",
-                                       "conversation": job.conversation, "error": str(exc)})
+                                       "conversation": job.conversation, "name": job.name,
+                                       "size": job.size, "total": total, "direction": "out",
+                                       "peer_id": dst, "error": str(exc)})
             raise
         return tid
+
+    def _mark_cancelled(self, job: TransferJob) -> None:
+        job.state = "cancelled"
+        job.error = ""
+        self.cancelled.discard(job.transfer_id)
+        self.sending.pop(job.transfer_id, None)
+        self.on_transfer("state", {
+            "transfer_id": job.transfer_id, "state": "cancelled",
+            "conversation": job.conversation, "name": job.name,
+            "size": job.size, "total": job.total, "direction": "out",
+            "peer_id": job.peer_id,
+        })
+
+    async def cancel_transfer(self, transfer_id: str) -> bool:
+        """取消一个正在发送/接收的文件作业，并通知对端。"""
+        job = self.sending.get(transfer_id) or self.incoming.get(transfer_id)
+        if job is None or job.state in ("done", "cancelled", "failed"):
+            return False
+        self.cancelled.add(transfer_id)
+        incoming = transfer_id in self.incoming
+        if incoming:
+            self.incoming.pop(transfer_id, None)
+            import shutil
+            shutil.rmtree(self._partial_dir(transfer_id), ignore_errors=True)
+            self.on_transfer("state", {
+                "transfer_id": transfer_id, "state": "cancelled",
+                "conversation": job.conversation, "name": job.name,
+                "size": job.size, "total": job.total, "direction": "in",
+                "peer_id": job.peer_id,
+            })
+        else:
+            self.on_transfer("state", {
+                "transfer_id": transfer_id, "state": "cancelled",
+                "conversation": job.conversation, "name": job.name,
+                "size": job.size, "total": job.total, "direction": "out",
+                "peer_id": job.peer_id,
+            })
+            fut = self._accept_waiters.pop(transfer_id, None)
+            if fut is not None and not fut.done():
+                fut.set_result(set())
+            fut = self._done_waiters.pop(transfer_id, None)
+            if fut is not None and not fut.done():
+                fut.set_result(False)
+            self.sending.pop(transfer_id, None)
+        try:
+            await self._send_now(Message(
+                type=MSG.TRANSFER_CANCEL, src=self.dev_id, dst=job.peer_id,
+                data={"transfer_id": transfer_id},
+            ))
+        except Exception:
+            pass
+        return True
+
+    def active_transfer_count(self) -> int:
+        active = sum(1 for j in self.sending.values()
+                     if j.state in ("queued", "sending", "receiving"))
+        return active + len(self.incoming)
 
     # ------------------------------------------------------------------ 文件接收
     def _partial_dir(self, tid: str) -> Path:
@@ -430,7 +581,9 @@ class ClientCore:
             "chunk_size": job.chunk_size, "total": job.total,
         }, ensure_ascii=False), encoding="utf-8")
         self.on_transfer("state", {"transfer_id": tid, "state": "receiving",
-                                   "conversation": job.conversation, "name": job.name})
+                                   "conversation": job.conversation, "name": job.name,
+                                   "size": job.size, "total": job.total,
+                                   "direction": "in", "peer_id": job.peer_id})
         self._spawn(self._send_now(Message(type=MSG.TRANSFER_ACCEPT, src=self.dev_id, dst=msg.src, data={
             "transfer_id": tid, "have": sorted(have),
         })))
@@ -488,7 +641,10 @@ class ClientCore:
         if not ok:
             job.state = "failed"
             self.on_transfer("state", {"transfer_id": job.transfer_id, "state": "failed",
-                                       "conversation": job.conversation, "error": "校验失败"})
+                                       "conversation": job.conversation, "name": job.name,
+                                       "size": job.size, "total": job.total,
+                                       "direction": "in", "peer_id": job.peer_id,
+                                       "error": "校验失败"})
             self._spawn(self._send_now(Message(type=MSG.TRANSFER_DONE, src=self.dev_id,
                                                dst=job.peer_id, data={"transfer_id": job.transfer_id,
                                                                       "ok": False})))
@@ -507,7 +663,9 @@ class ClientCore:
         import shutil
         shutil.rmtree(part, ignore_errors=True)
         self.on_transfer("state", {"transfer_id": job.transfer_id, "state": "done",
-                                   "conversation": job.conversation, "name": job.name})
+                                   "conversation": job.conversation, "name": job.name,
+                                   "size": job.size, "total": job.total,
+                                   "direction": "in", "peer_id": job.peer_id})
         self.on_file({"name": job.name, "size": job.size, "bytes": data,
                       "ok": True, "blob_id": job.transfer_id, "path": str(target)})
         self._spawn(self._send_now(Message(type=MSG.TRANSFER_DONE, src=self.dev_id,
@@ -517,12 +675,26 @@ class ClientCore:
     def _on_cancel(self, msg: Message) -> None:
         tid = str(msg.data.get("transfer_id") or "")
         job = self.incoming.pop(tid, None)
+        if job is None:
+            # 对端取消了我正在发送的文件：让发送循环尽快停下。
+            if tid in self.sending:
+                self.cancelled.add(tid)
+                fut = self._accept_waiters.pop(tid, None)
+                if fut and not fut.done():
+                    fut.set_result(set())
+                fut = self._done_waiters.pop(tid, None)
+                if fut and not fut.done():
+                    fut.set_result(False)
+            return
         if job:
             import shutil
             shutil.rmtree(self._partial_dir(tid), ignore_errors=True)
-        fut = self._accept_waiters.pop(tid, None)
-        if fut and not fut.done():
-            fut.set_exception(ConnectionError("已取消"))
+            self.on_transfer("state", {
+                "transfer_id": tid, "state": "cancelled",
+                "conversation": job.conversation, "name": job.name,
+                "size": job.size, "total": job.total, "direction": "in",
+                "peer_id": job.peer_id,
+            })
 
     # ------------------------------------------------------------------ 定时
     async def _heartbeat_loop(self) -> None:

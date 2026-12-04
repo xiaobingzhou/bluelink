@@ -68,6 +68,13 @@ async def scenario():
         assert hello.data["client_id"] == "dev-A", hello
         assert hello.data["name"] == "电脑A", hello
 
+        # 改名 -> profile
+        transport.sent.clear()
+        assert await core.set_name("新电脑")
+        profile = next(m for m in transport.sent if m.type == MSG.PROFILE)
+        assert profile.data["name"] == "新电脑"
+        assert core.name == "新电脑"
+
         transport.feed(Message(type=MSG.HELLO_ACK, src="center", dst="dev-A",
                                data={"auth": "ok", "server_name": "服务端"}))
         transport.feed(Message(type=MSG.ROSTER, src="center", dst="*", data={"peers": [
@@ -139,7 +146,107 @@ async def scenario():
         transport.feed(Message(type=MSG.TRANSFER_DONE, src="center", dst="dev-A", data={
             "transfer_id": offer.data["transfer_id"], "ok": True}))
         await asyncio.wait_for(task, timeout=5)
-        print("PASS v2 client: hello/roster/文本/回执/文件收发")
+        assert core.active_transfer_count() == 0
+
+        # 本地回显：发送即上屏，状态先 queued 后 sending
+        messages.clear()
+        statuses.clear()
+        transport.sent.clear()
+        assert await core.send_text("echo", "dev-B")
+        own = messages[-1]
+        assert own["src"] == "dev-A" and own["data"]["text"] == "echo", own
+        states = [s[2] for s in statuses]
+        assert states[:2] == ["queued", "sending"], states
+        sent_text = next(m for m in transport.sent if m.type == MSG.TEXT)
+        assert sent_text.id == own["id"]
+
+        # 离线排队：send_text 返回 False，仍回显为 queued；连接后补发
+        transport.connected = False
+        messages.clear()
+        statuses.clear()
+        transport.sent.clear()
+        assert not await core.send_text("queued while offline", "dev-B")
+        queued = messages[-1]
+        assert [s[2] for s in statuses] == ["queued"], statuses
+        transport.connected = True
+        await core._flush_queue()
+        resent = [m for m in transport.sent if m.type == MSG.TEXT]
+        assert resent and resent[0].id == queued["id"], resent
+        transport.feed(Message(type=MSG.ACK, src="center", dst="dev-A", data={
+            "ref": queued["id"], "state": "accepted", "targets": ["dev-B"], "total": 1}))
+        transport.feed(Message(type=MSG.RECEIPT, src="center", dst="dev-A", data={
+            "ref": queued["id"], "to": "dev-B", "state": "delivered"}))
+        await asyncio.sleep(0.01)
+        assert statuses[-1][2] == "delivered", statuses
+
+        # 重试：同一消息 id 再次发出
+        transport.connected = False
+        assert not await core.send_text("retry me", "dev-B")
+        retry_id = messages[-1]["id"]
+        transport.connected = True
+        transport.sent.clear()
+        assert await core.retry_text(retry_id)
+        again = [m for m in transport.sent if m.type == MSG.TEXT]
+        assert again and again[0].id == retry_id, again
+
+        # 取消发送中的文件：不再发分片，状态 cancelled，并通知对端
+        transport.sent.clear()
+        transfers.clear()
+        big = root / "big.bin"
+        big.write_bytes(b"x" * 6000)
+        task = asyncio.create_task(core.send_file(big, "dev-B"))
+        await asyncio.sleep(0.02)
+        offer = next(m for m in transport.sent if m.type == MSG.TRANSFER_OFFER)
+        tid = offer.data["transfer_id"]
+        assert core.active_transfer_count() == 1
+        assert await core.cancel_transfer(tid)
+        await asyncio.wait_for(task, timeout=5)
+        await asyncio.sleep(0.01)
+        cancelled = [j for e, j in transfers if j.get("state") == "cancelled"]
+        assert cancelled, transfers
+        assert cancelled[-1]["direction"] == "out"
+        assert not [m for m in transport.sent if m.type == MSG.TRANSFER_CHUNK]
+        assert any(m.type == MSG.TRANSFER_CANCEL for m in transport.sent), transport.sent
+        assert core.active_transfer_count() == 0
+
+        # 取消接收中的文件：删除分片，通知对端
+        transport.sent.clear()
+        transfers.clear()
+        tid = new_id("t")
+        transport.feed(Message(type=MSG.TRANSFER_OFFER, src="dev-B", dst="dev-A", data={
+            "transfer_id": tid, "dst": "dev-A", "name": "stop.bin",
+            "mime": "application/octet-stream", "size": 500,
+            "sha256": hashlib.sha256(b"y" * 500).hexdigest(),
+            "chunk_size": 250, "total": 2,
+        }))
+        await asyncio.sleep(0.02)
+        transport.feed(Message(type=MSG.TRANSFER_CHUNK, src="dev-B", dst="dev-A", data={
+            "transfer_id": tid, "index": 0, "data": base64.b64encode(b"y" * 250).decode()}))
+        await asyncio.sleep(0.02)
+        assert core.active_transfer_count() == 1
+        await core.cancel_transfer(tid)
+        await asyncio.sleep(0.02)
+        assert core.active_transfer_count() == 0
+        assert not core._partial_dir(tid).exists()
+        assert any(j.get("state") == "cancelled" for e, j in transfers), transfers
+        assert any(m.type == MSG.TRANSFER_CANCEL for m in transport.sent), transport.sent
+
+        # 对端取消我正在发送的文件：立即停下
+        transport.sent.clear()
+        transfers.clear()
+        peer_stop = root / "peer-stop.bin"
+        peer_stop.write_bytes(b"z" * 6000)
+        task = asyncio.create_task(core.send_file(peer_stop, "dev-B"))
+        await asyncio.sleep(0.02)
+        offer = next(m for m in transport.sent if m.type == MSG.TRANSFER_OFFER)
+        transport.feed(Message(type=MSG.TRANSFER_CANCEL, src="dev-B", dst="dev-A", data={
+            "transfer_id": offer.data["transfer_id"]}))
+        await asyncio.wait_for(task, timeout=2)
+        cancelled = [j for e, j in transfers if j.get("state") == "cancelled"]
+        assert cancelled and cancelled[-1]["direction"] == "out", transfers
+        assert core.active_transfer_count() == 0
+
+        print("PASS v2 client: hello/roster/文本/回执/文件收发/回显/排队/重试/取消")
 
 
 if __name__ == "__main__":

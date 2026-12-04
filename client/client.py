@@ -110,7 +110,7 @@ def main(argv: list[str] | None = None) -> int:
     cfg = load_config()
     if "--doctor" in argv:
         return doctor(cfg)
-    run(None, cfg)
+    run(cfg)
     return 0
 
 

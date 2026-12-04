@@ -31,7 +31,7 @@ Win / Linux / Android 手机 / Android 平板四台设备，只用蓝牙互通�
 下载 `bluelink-client-<版本>-windows-x64.zip`，解压双击 `start.bat`：原生窗口，
 不需要管理员/Python/Node/HTTPS 证书。点「扫描」选择附近的服务端（也可手填蓝牙 MAC），
 选中后会记住上次服务端。收件自动保存到 `client/inbox/`。配置见 `client/config.json`。
-启动前自检：`runtime\python.exe client\client.py --doctor`。
+点窗口顶部的「设备名：…」可改名，其他设备会同步看到。启动前自检：`runtime\python.exe client\client.py --doctor`。
 
 ### Linux GUI 客户端
 

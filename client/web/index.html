@@ -5,18 +5,24 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#0f0f13">
 <title>BlueLink · 蓝牙文本同步</title>
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="./apple-touch-icon.png">
 <style>
   :root { --bg:#0f0f13; --surface:#18181f; --surface2:#22222d; --border:#2e2e3a;
     --text:#e8e8ef; --dim:#9696a6; --primary:#6366f1; --primary2:#818cf8; --success:#10b981; --radius:12px; }
   * { box-sizing:border-box; margin:0; padding:0; }
+  [hidden] { display:none !important; }
   body { font-family:-apple-system,"Microsoft YaHei",sans-serif; background:var(--bg); color:var(--text);
     height:100vh; height:100dvh; display:flex; flex-direction:column; overflow:hidden; }
   header { padding:14px 20px; background:var(--surface); border-bottom:1px solid var(--border);
     display:flex; align-items:center; gap:12px; flex-shrink:0; }
-  .logo { width:34px;height:34px;border-radius:9px;background:linear-gradient(135deg,var(--primary),var(--primary2));
-    display:grid;place-items:center;font-size:17px; }
+  .logo { width:34px;height:34px;border-radius:9px;display:block; }
+  .brand { min-width:0; }
   .title { font-size:15px;font-weight:600; }
   .sub { font-size:11px;color:var(--dim); }
+  .devname { cursor:pointer;max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+  .devname:hover { color:var(--text); }
+  .devname:focus-visible { outline:1px solid var(--primary);outline-offset:2px;border-radius:3px; }
   .status { margin-left:auto;display:flex;align-items:center;gap:8px; }
   .dot { width:8px;height:8px;border-radius:50%;background:var(--dim); }
   .dot.on { background:var(--success);box-shadow:0 0 9px var(--success); }
@@ -26,6 +32,9 @@
   .btn:hover { background:var(--border); }
   .btn:disabled { opacity:.45;cursor:not-allowed; }
   .btn.primary { background:linear-gradient(135deg,var(--primary),var(--primary2));border-color:transparent;color:#fff; }
+  .btn.small { padding:5px 10px;font-size:11px; }
+  .btn.danger { color:#f87171;border-color:#4a2a2a; }
+  .btn .ico { width:14px;height:14px;vertical-align:-2px;margin-right:4px; }
   .messages { flex:1;min-height:0;overflow-y:auto;padding:18px 20px; }
   .empty { text-align:center;color:var(--dim);margin-top:32%;line-height:2; }
   .empty .big { font-size:40px;opacity:.5; }
@@ -48,11 +57,21 @@
   .filecard .info { flex:1;min-width:0; }
   .filecard .fn { font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
   .filecard .fs { font-size:10.5px;color:var(--dim);margin-top:2px; }
-  .acts { display:flex;gap:6px;margin-top:8px; }
+  .acts { display:flex;gap:6px;margin-top:8px; flex-wrap:wrap; }
   .acts:empty { display:none; }
   .acts a.btn { text-decoration:none;display:inline-block; }
   .pbar { height:4px;background:var(--surface2);border-radius:2px;overflow:hidden;margin-top:8px; }
   .pfill { height:100%;width:0;background:linear-gradient(90deg,var(--primary),var(--primary2));transition:width .2s; }
+  .mfoot { display:flex;align-items:center;gap:10px;margin-top:5px;min-height:16px; }
+  .msg.own .mfoot { justify-content:flex-end; }
+  .mstatus { font-size:10.5px;color:var(--dim); }
+  .mstatus.ok { color:var(--success); }
+  .mstatus.err { color:#f87171; }
+  .mini { background:none;border:0;color:var(--dim);font-family:inherit;font-size:11px;
+    line-height:1.4;padding:2px 6px;border-radius:6px;cursor:pointer; }
+  .mini:hover { background:var(--surface2);color:var(--text); }
+  .mini.retry { color:#f87171; }
+  .mini:disabled { opacity:.5;cursor:not-allowed; }
   .input-area { padding:13px 20px calc(16px + env(safe-area-inset-bottom));background:var(--surface);
     border-top:1px solid var(--border);flex-shrink:0; }
   .row { display:flex;gap:9px;align-items:flex-end; }
@@ -60,27 +79,55 @@
     color:var(--text);padding:10px 12px;font-size:13.5px;font-family:inherit;resize:none;
     min-height:40px;max-height:110px;outline:none;line-height:1.5; }
   textarea:focus { border-color:var(--primary); }
+  .field-label { font-size:12px;color:var(--dim);flex-shrink:0;line-height:34px; }
+  .select-wrap { position:relative;flex:1;min-width:0; }
+  .select-wrap select { appearance:none;-webkit-appearance:none;width:100%;background:var(--bg);
+    border:1px solid var(--border);border-radius:10px;color:var(--text);outline:none;
+    padding:8px 34px 8px 12px;font-size:13px;font-family:inherit;line-height:1.4; }
+  .select-wrap select:focus { border-color:var(--primary); }
+  .select-wrap option { background:var(--surface2);color:var(--text); }
+  .select-wrap::after { content:'';position:absolute;right:14px;top:50%;width:6px;height:6px;
+    border-right:1.5px solid var(--dim);border-bottom:1.5px solid var(--dim);
+    transform:translateY(-70%) rotate(45deg);pointer-events:none; }
   .hint { font-size:10.5px;color:var(--dim);margin-top:8px;text-align:center; }
+  .modal { position:fixed;inset:0;background:rgba(0,0,0,.55);display:grid;place-items:center;
+    padding:20px;z-index:50;backdrop-filter:blur(2px); }
+  .modal-card { width:min(360px,100%);background:var(--surface);border:1px solid var(--border);
+    border-radius:16px;padding:18px;box-shadow:0 20px 60px rgba(0,0,0,.5); }
+  .modal-title { font-size:15px;font-weight:600;margin-bottom:6px; }
+  .modal-hint { font-size:11.5px;color:var(--dim);line-height:1.6;margin-bottom:12px; }
+  .modal input { width:100%;background:var(--bg);border:1px solid var(--border);border-radius:10px;
+    color:var(--text);padding:9px 11px;font-size:14px;font-family:inherit;outline:none; }
+  .modal input:focus { border-color:var(--primary); }
+  .modal-actions { display:flex;justify-content:flex-end;gap:8px;margin-top:14px; }
   @media(max-width:600px){ header{padding:11px 14px;} .messages{padding:14px;}
-    .input-area{padding:11px 14px calc(13px + env(safe-area-inset-bottom));} }
+    .input-area{padding:11px 14px calc(13px + env(safe-area-inset-bottom));}
+    .devname{max-width:120px;} }
 </style>
 </head>
 <body>
 <header>
-  <div class="logo">📡</div>
-  <div><div class="title">BlueLink</div><div class="sub">蓝牙文本同步</div></div>
+  <img class="logo" src="./icon.svg" alt="">
+  <div class="brand">
+    <div class="title">BlueLink</div>
+    <div class="sub devname" id="devName" role="button" tabindex="0" title="修改设备名">设备名</div>
+  </div>
   <div class="status">
     <span class="dot" id="dot"></span>
     <span class="stxt" id="stxt">未连接</span>
-    <button class="btn primary" id="cbtn" onclick="doConnect()">连接中心</button>
+    <button class="btn primary" id="cbtn" onclick="doConnect()">连接服务端</button>
   </div>
 </header>
 
 <div class="messages" id="messages">
   <div class="empty" id="empty">
     <div class="big">📭</div>
-    <div>连接中心后，收发文本会显示在这里</div>
-    <div style="font-size:11px">点「连接中心」，在蓝牙列表选 BlueLink（Windows 上显示为电脑名）</div>
+    <div>连接服务端后，收发内容会显示在这里</div>
+    <div style="font-size:11px">点「连接服务端」，在蓝牙列表里选择 BlueLink（Windows 上显示为电脑名）</div>
+  </div>
+  <div class="empty" id="convempty" style="display:none">
+    <div class="big">💬</div>
+    <div>这个会话还没有消息</div>
   </div>
 </div>
 
@@ -89,23 +136,195 @@
     <textarea id="text" placeholder="输入文本，Ctrl+Enter 发送…" oninput="autoGrow(this)"></textarea>
     <button class="btn primary" id="sendBtn" onclick="send()" disabled>发送</button>
   </div>
-  <div class="row" style="margin-top:6px">
-    <label style="font-size:12px;opacity:.8">发送给</label>
-    <select id="target" style="flex:1;padding:4px"><option value="*">所有人（广播）</option></select>
+  <div class="row" style="margin-top:8px">
+    <label class="field-label" for="target">会话</label>
+    <div class="select-wrap">
+      <select id="target"><option value="*">所有人（广播）</option></select>
+    </div>
   </div>
   <div class="row" style="margin-top:8px">
-    <button class="btn" id="fileBtn" onclick="pickFile()" disabled style="flex:1">📎 发送文件（≤20 MB）</button>
-    <input type="file" id="fileInput" style="display:none" onchange="sendFile(this.files[0])">
+    <button class="btn" id="fileBtn" onclick="pickFile()" disabled style="flex:1">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/>
+      </svg>发送文件（≤20 MB）
+    </button>
+    <input type="file" id="fileInput" style="display:none">
   </div>
   <div class="hint" id="hint">短文本即时发送 · 文件走 BLE 分片（断点续传）· >20 MB 请用 App</div>
+</div>
+
+<div class="modal" id="nameModal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="nameTitle">
+    <div class="modal-title" id="nameTitle">修改设备名</div>
+    <div class="modal-hint">其他设备会在名册和消息里看到这个名字。</div>
+    <input id="nameInput" maxlength="24" autocomplete="off" placeholder="例如：客厅电脑">
+    <div class="modal-actions">
+      <button class="btn" onclick="closeNameModal()">取消</button>
+      <button class="btn primary" onclick="saveDeviceName()">保存</button>
+    </div>
+  </div>
 </div>
 
 <script type="module">
 import { BleClient } from './src/ble-client.js';
 import { MSG } from './src/protocol.js';
 
-const blobCards = new Map();
-const downloads = new Map(); // blobId -> {url, name, ts}
+const blobCards = new Map();       // transfer_id -> 文件卡片
+const downloads = new Map();       // blobId -> {url, name, ts}
+const msgRows = new Map();         // 消息 id -> {el, status, retry}
+const convRows = [];               // {el, conv, always, senderId}
+const names = new Map();
+const seenIds = new Set();
+const DEFAULT_HINT = '短文本即时发送 · 文件走 BLE 分片（断点续传）· >20 MB 请用 App';
+let currentConv = '*';
+
+const client = new BleClient(
+  (state) => {
+    const connected = state === 'connected';
+    const unsupported = state === 'unsupported';
+    document.getElementById('dot').classList.toggle('on', connected);
+    document.getElementById('stxt').textContent = {
+      connected: '已连接', connecting: '连接中…', disconnected: '未连接',
+      unsupported: '不支持蓝牙', error: '认证失败',
+    }[state] || state;
+    const cbtn = document.getElementById('cbtn');
+    cbtn.textContent = connected ? '断开' : (unsupported ? '不支持蓝牙' : '连接服务端');
+    cbtn.disabled = state === 'connecting' || unsupported;
+    document.getElementById('sendBtn').disabled = !connected;
+    document.getElementById('fileBtn').disabled = !connected;
+  },
+  (msg) => {
+    if (!msg || msg.type !== MSG.TEXT) return;
+    if (msg.src && msg.src !== 'center') addTarget(msg.src);
+    if (!msg.id || seen(msg.id)) return;
+    const own = msg.src === client.devId;
+    const conv = msg.dst === '*' ? '*' : convOf(msg.src, msg.dst);
+    const always = msg.src === 'center';
+    const sender = msg.src === 'center' ? '服务端' : own ? myLabel() : nameOf(msg.src);
+    addMsg(sender, msg.data?.text || '', {
+      own, conv, always, id: msg.id, ts: msg.ts, history: !!msg.history, senderId: msg.src,
+    });
+  },
+  (log) => { document.getElementById('hint').textContent = log; },
+  (file) => {
+    let card = blobCards.get(file.blobId);
+    if (!card) {
+      card = addFileMsg(nameOf('center'), file.name, file.size, { conv: currentConv, direction: 'in' });
+      if (file.blobId) blobCards.set(file.blobId, card);
+    }
+    const fs = card.querySelector('.fs');
+    if (fs) fs.textContent = fmtSize(file.size) + (file.ok ? ' · 校验通过' : ' · 校验失败');
+    const fill = card.querySelector('.pfill');
+    if (fill) fill.style.width = '100%';
+    if (file.ok) {
+      const blob = new Blob([file.bytes]);
+      const url = URL.createObjectURL(blob);
+      if (file.blobId) {
+        rememberDownload(file.blobId, url, file.name);
+        showDownload(card, file.blobId);
+      }
+      const link = document.createElement('a');
+      link.href = url; link.download = file.name;
+      document.body.appendChild(link); link.click(); link.remove();
+      if (!file.blobId) setTimeout(() => URL.revokeObjectURL(url), 5000);
+    }
+  },
+);
+
+client.onRoster = (peers) => {
+  for (const p of peers) {
+    names.set(p.client_id, p.name || p.client_id);
+    if (p.client_id === client.devId && p.name && p.name !== client.name) {
+      // 服务端会清洗名字；以名册为准，避免两端显示不一致。
+      client.name = p.name;
+      localStorage.setItem('bluelink-client-name', p.name);
+      refreshDeviceLabel();
+    }
+    if (p.client_id !== client.devId) addTarget(p.client_id);
+  }
+  refreshNames();
+};
+
+client.onStatus = (conv, id, state, delivered, total, error) => {
+  const row = msgRows.get(id);
+  if (row && row.status) {
+    const count = total ? ` (${delivered}/${total})` : '';
+    const text = {
+      queued: '排队中', sending: '发送中…',
+      accepted: '已收' + count, delivered: '已送达' + count,
+      failed: '失败' + (error ? `：${error}` : ''),
+      expired: '已过期', cancelled: '已取消',
+    }[state] || state;
+    row.status.textContent = text;
+    row.status.className = 'mstatus' + (state === 'delivered' ? ' ok' : state === 'failed' ? ' err' : '');
+    if (row.retry) row.retry.hidden = state !== 'failed';
+  }
+  if (state === 'failed') {
+    document.getElementById('hint').textContent = '消息发送失败' + (error ? `：${error}` : '');
+  } else if (state === 'delivered') {
+    const hint = document.getElementById('hint');
+    if (hint.textContent.startsWith('消息发送失败')) hint.textContent = DEFAULT_HINT;
+  }
+};
+
+client.onTransfer = (event, job) => {
+  const tid = job.transfer_id;
+  if (!tid) return;
+  let el = blobCards.get(tid);
+  if (!el) {
+    if (!job.name) return;
+    const direction = job.direction || 'out';
+    const senderId = direction === 'in' ? (job.peer_id || 'center') : client.devId;
+    const conv = job.conversation || '*';
+    el = addFileMsg(direction === 'in' ? nameOf(senderId) : myLabel(),
+      job.name, job.size || 0, { conv, direction, senderId });
+    el.dataset.direction = direction;
+    blobCards.set(tid, el);
+  }
+  const fs = el.querySelector('.fs');
+  if (event === 'progress') {
+    const pct = Math.round(job.sent / Math.max(job.total, 1) * 100);
+    const fill = el.querySelector('.pfill');
+    if (fill) fill.style.width = pct + '%';
+    if (fs) fs.textContent = (el.dataset.direction === 'in' ? '接收中 ' : '发送中 ') + pct + '%';
+    setCancel(el, tid);
+    return;
+  }
+  if (event !== 'state') return;
+  if (job.name) el.querySelector('.fn').textContent = job.name;
+  const state = job.state;
+  if (['queued', 'sending', 'receiving'].includes(state)) {
+    if (fs) {
+      const size = job.size ? fmtSize(job.size) + ' · ' : '';
+      fs.textContent = size + { queued: '排队中', sending: '发送中…', receiving: '接收中…' }[state];
+    }
+    setCancel(el, tid);
+  } else {
+    removeCancel(el);
+    const bar = el.querySelector('.pbar');
+    if (bar) bar.hidden = true;
+    if (state === 'done') {
+      const fill = el.querySelector('.pfill');
+      if (fill) fill.style.width = '100%';
+      if (fs) {
+        fs.textContent = el.dataset.direction === 'in'
+          ? fmtSize(job.size || 0) + ' · 接收完成' : '已送达';
+      }
+    } else if (state === 'failed') {
+      if (fs) fs.textContent = '失败' + (job.error ? `：${job.error}` : '');
+    } else if (state === 'cancelled') {
+      if (fs) fs.textContent = '已取消';
+    }
+  }
+};
+
+if (!(navigator.bluetooth && navigator.bluetooth.requestDevice)) {
+  document.getElementById('cbtn').disabled = true;
+  document.getElementById('hint').textContent = window.isSecureContext
+    ? '当前浏览器不支持蓝牙：请用 Android 版 Chrome 打开；iPhone 请用 Bluefy。'
+    : '蓝牙需要 HTTPS 访问本页（当前不是安全连接）。';
+}
 
 function rememberDownload(blobId, url, name) {
   const old = downloads.get(blobId);
@@ -131,190 +350,317 @@ function showDownload(card, blobId) {
   const acts = card.querySelector('.acts');
   const d = downloads.get(blobId);
   if (!acts || !d) return;
-  acts.innerHTML = '';
-  const a = document.createElement('a');
-  a.className = 'btn';
-  a.textContent = '下载';
-  a.href = d.url;
-  a.download = d.name;
-  acts.appendChild(a);
+  let link = acts.querySelector('a[download]');
+  if (!link) {
+    link = document.createElement('a');
+    link.className = 'btn small';
+    link.textContent = '下载';
+    acts.appendChild(link);
+  }
+  link.href = d.url;
+  link.download = d.name;
 }
 
-const client = new BleClient(
-  (state) => {
-    const connected = state === 'connected';
-    const unsupported = state === 'unsupported';
-    document.getElementById('dot').classList.toggle('on', connected);
-    document.getElementById('stxt').textContent = {
-      connected: '已连接', connecting: '连接中…', disconnected: '未连接', unsupported: '不支持蓝牙',
-    }[state] || state;
-    const cbtn = document.getElementById('cbtn');
-    cbtn.textContent = connected ? '断开' : (unsupported ? '不支持蓝牙' : '连接中心');
-    cbtn.disabled = state === 'connecting' || unsupported;
-    document.getElementById('sendBtn').disabled = !connected;
-    document.getElementById('fileBtn').disabled = !connected;
-  },
-  (msg) => {
-    if (msg.src && msg.src !== 'center') addTarget(msg.src);
-    if (msg.type === MSG.TEXT) {
-      if (seen(msg.id)) return;
-      addMsg(msg.src === 'center' ? '服务端' : nameOf(msg.src), msg.data.text, false);
-    }
-  },
-  (log) => { document.getElementById('hint').textContent = log; },
-  (file) => {
-    // 优先按 blob_id 找卡；同名文件不会串卡
-    let card = blobCards.get(file.blobId);
-    if (!card) {
-      card = [...blobCards.values()].find(c => c.querySelector('.fn')?.textContent === file.name);
-    }
-    const target = card || addFileMsg('接收', file.name, file.size);
-    if (file.blobId) blobCards.set(file.blobId, target);
-    const fs = target.querySelector('.fs');
-    if (fs) fs.textContent = fmtSize(file.size) + (file.ok ? ' · 校验通过' : ' · 校验失败');
-    const fill = target.querySelector('.pfill');
-    if (fill) fill.style.width = '100%';
-    if (file.ok) {
-      const blob = new Blob([file.bytes]);
-      const url = URL.createObjectURL(blob);
-      if (file.blobId) {
-        rememberDownload(file.blobId, url, file.name);
-        showDownload(target, file.blobId);
-      }
-      const a = document.createElement('a');
-      a.href = url; a.download = file.name;
-      document.body.appendChild(a); a.click(); a.remove();
-      if (!file.blobId) setTimeout(() => URL.revokeObjectURL(url), 5000);
-    }
-  },
-);
-
-client.onRoster = (peers) => {
-  for (const p of peers) {
-    names.set(p.client_id, p.name || p.client_id);
-    if (p.client_id !== client.devId) addTarget(p.client_id);
-  }
-  const sel = document.getElementById('target');
-  for (const opt of Array.from(sel.options)) {
-    if (opt.value !== '*') opt.textContent = nameOf(opt.value);
-  }
-};
-
-client.onStatus = (conv, id, state, delivered, total) => {
-  const text = total > 0 ? `${state} (${delivered}/${total})` : state;
-  document.getElementById('hint').textContent = `消息 ${id}: ${text}`;
-};
-
-client.onTransfer = (event, job) => {
-  if (job.name && job.state === 'receiving') {
-    const old = blobCards.get(job.transfer_id);
-    if (old) old.remove();
-    const el = addFileMsg(nameOf(job.origin || '服务端'), job.name, 0, 0);
-    blobCards.set(job.transfer_id, el);
-  }
-  const el = blobCards.get(job.transfer_id);
-  if (!el) return;
-  if (event === 'progress') {
-    const p = Math.round(job.sent / Math.max(job.total, 1) * 100);
-    const fill = el.querySelector('.pfill');
-    if (fill) fill.style.width = p + '%';
-    const fs = el.querySelector('.fs');
-    if (fs) fs.textContent = '传输中 ' + p + '%';
-  } else if (event === 'state') {
-    const fs = el.querySelector('.fs');
-    if (fs) fs.textContent = job.state;
-  }
-};
-
-if (!(navigator.bluetooth && navigator.bluetooth.requestDevice)) {
-  document.getElementById('cbtn').disabled = true;
-  document.getElementById('hint').textContent = window.isSecureContext
-    ? '当前浏览器不支持蓝牙：请用 Android 版 Chrome 打开；iPhone 请用 Bluefy。'
-    : '蓝牙需要 HTTPS 访问本页（当前不是安全连接）。';
+function convOf(src, dst) {
+  if (dst === '*') return '*';
+  const [a, b] = [src, dst].sort();
+  return `direct:${a}:${b}`;
 }
 
-const seenIds = new Set();
-function seen(id) { if (!id) return false; if (seenIds.has(id)) return true; seenIds.add(id); return false; }
-function hideEmpty() { const e = document.getElementById('empty'); if (e) e.remove(); }
-function now() { const d = new Date(); return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'); }
-function fmtSize(b) { return b > 1048576 ? (b/1048576).toFixed(1)+' MB' : (b/1024).toFixed(0)+' KB'; }
-function addMsg(sender, text, own) {
+function myLabel() {
+  return client.name ? `我 (${client.name})` : '我';
+}
+
+function refreshDeviceLabel() {
+  const el = document.getElementById('devName');
+  if (el) el.textContent = `设备名：${client.name} ✎`;
+}
+
+function openNameModal() {
+  const modal = document.getElementById('nameModal');
+  const input = document.getElementById('nameInput');
+  input.value = client.name;
+  modal.hidden = false;
+  setTimeout(() => { input.focus(); input.select(); }, 30);
+}
+
+window.closeNameModal = () => {
+  document.getElementById('nameModal').hidden = true;
+};
+
+window.saveDeviceName = () => {
+  const input = document.getElementById('nameInput');
+  const name = input.value.trim().replace(/[\\/:*?"<>|]/g, '').slice(0, 24);
+  if (!name) {
+    input.focus();
+    input.select();
+    return;
+  }
+  client.setName(name);
+  window.closeNameModal();
+  refreshDeviceLabel();
+  refreshNames();
+  document.getElementById('hint').textContent = `设备名已更新：${name}`;
+};
+
+refreshDeviceLabel();
+
+function nameOf(id) {
+  if (id === client.devId) return myLabel();
+  if (id === 'center') return '服务端';
+  return names.get(id) || id || '未知';
+}
+
+function seen(id) {
+  if (!id) return false;
+  if (seenIds.has(id)) return true;
+  seenIds.add(id);
+  return false;
+}
+
+function hideEmpty() {
+  const e = document.getElementById('empty');
+  if (e) e.remove();
+}
+
+function fmtTime(ts) {
+  const d = ts ? new Date(Number(ts)) : new Date();
+  if (Number.isNaN(d.getTime())) return '';
+  return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+}
+
+function fmtSize(b) {
+  const n = Number(b) || 0;
+  if (n > 1048576) return (n / 1048576).toFixed(1) + ' MB';
+  if (n > 1024) return (n / 1024).toFixed(0) + ' KB';
+  return n + ' B';
+}
+
+function addMsg(sender, text, opts = {}) {
   hideEmpty();
   const box = document.getElementById('messages');
   const el = document.createElement('div');
-  el.className = 'msg' + (own ? ' own' : '');
+  el.className = 'msg' + (opts.own ? ' own' : '');
   el.innerHTML = '<div class="rail"><div class="d"></div><div class="line"></div></div>' +
-    '<div class="body"><div class="meta"><span class="sender"></span><span>'+now()+'</span></div><div class="bubble"></div></div>';
+    '<div class="body"><div class="meta"><span class="sender"></span><span class="time"></span></div>' +
+    '<div class="bubble"></div><div class="mfoot"></div></div>';
   el.querySelector('.sender').textContent = sender;
+  el.querySelector('.time').textContent = fmtTime(opts.ts);
   el.querySelector('.bubble').textContent = text;
+  const foot = el.querySelector('.mfoot');
+  const row = { el, conv: opts.conv || '*', always: !!opts.always, senderId: opts.senderId };
+  if (opts.own && opts.id) {
+    row.status = document.createElement('span');
+    row.status.className = 'mstatus';
+    row.status.textContent = opts.history ? '已发送' : '排队中';
+    foot.appendChild(row.status);
+    if (!opts.history) {
+      row.retry = document.createElement('button');
+      row.retry.className = 'mini retry';
+      row.retry.textContent = '重试';
+      row.retry.hidden = true;
+      row.retry.onclick = () => retryMsg(opts.id);
+      foot.appendChild(row.retry);
+    }
+    msgRows.set(opts.id, row);
+  }
+  const copy = document.createElement('button');
+  copy.className = 'mini copy';
+  copy.textContent = '复制';
+  copy.onclick = () => copyText(text, copy);
+  foot.appendChild(copy);
   box.appendChild(el);
+  convRows.push(row);
+  applyConvFilter();
   box.scrollTop = box.scrollHeight;
 }
-function addFileMsg(sender, name, size, progress) {
+
+function addFileMsg(sender, name, size, opts = {}) {
   hideEmpty();
   const box = document.getElementById('messages');
   const el = document.createElement('div');
-  el.className = 'msg';
+  el.className = 'msg' + (opts.direction === 'out' ? ' own' : '');
   el.innerHTML = '<div class="rail"><div class="d"></div><div class="line"></div></div>' +
-    '<div class="body"><div class="meta"><span class="sender"></span><span>'+now()+'</span>' +
+    '<div class="body"><div class="meta"><span class="sender"></span><span class="time"></span>' +
     '<span class="tag">文件</span></div><div class="filecard"><div class="ico">📄</div><div class="info">' +
     '<div class="fn"></div><div class="fs"></div></div></div>' +
-    (progress !== undefined ? '<div class="pbar"><div class="pfill"></div></div>' : '') +
-    '<div class="acts"></div></div>';
+    '<div class="pbar"><div class="pfill"></div></div><div class="acts"></div></div>';
   el.querySelector('.sender').textContent = sender;
+  el.querySelector('.time').textContent = fmtTime();
   el.querySelector('.fn').textContent = name;
   el.querySelector('.fs').textContent = fmtSize(size);
-  if (progress !== undefined) el.querySelector('.pfill').style.width = progress + '%';
   box.appendChild(el);
+  const row = { el, conv: opts.conv || '*', always: !!opts.always, senderId: opts.senderId };
+  convRows.push(row);
+  applyConvFilter();
   box.scrollTop = box.scrollHeight;
   return el;
 }
+
+function setCancel(el, tid) {
+  const acts = el.querySelector('.acts');
+  if (!acts || acts.querySelector('.cancel')) return;
+  const btn = document.createElement('button');
+  btn.className = 'btn small danger cancel';
+  btn.textContent = '取消';
+  btn.onclick = async () => {
+    btn.disabled = true;
+    btn.textContent = '取消中…';
+    if (!await client.cancelTransfer(tid)) btn.remove();
+  };
+  acts.appendChild(btn);
+}
+
+function removeCancel(el) {
+  const btn = el.querySelector('.cancel');
+  if (btn) btn.remove();
+}
+
+async function copyText(text, btn) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    btn.textContent = '已复制';
+    setTimeout(() => { btn.textContent = '复制'; }, 1200);
+  } catch {
+    document.getElementById('hint').textContent = '复制失败，请长按文本手动复制';
+  }
+}
+
+async function retryMsg(id) {
+  const row = msgRows.get(id);
+  if (row && row.status) row.status.textContent = '重试中…';
+  if (row && row.retry) row.retry.hidden = true;
+  if (!await client.retryText(id)) {
+    document.getElementById('hint').textContent = '未连接：消息已排队，重连后自动发送';
+  }
+}
+
 function addTarget(devId) {
   const sel = document.getElementById('target');
-  if (!sel || Array.from(sel.options).some(o => o.value === devId)) return;
+  if (!sel || !devId || devId === '*' || devId === client.devId || devId === 'center') return;
+  if (Array.from(sel.options).some(o => o.value === devId)) return;
   const opt = document.createElement('option');
-  opt.value = devId; opt.textContent = names.get(devId) || devId;
+  opt.value = devId;
+  opt.textContent = nameOf(devId);
   sel.appendChild(opt);
 }
-function currentTarget() { return document.getElementById('target').value || '*'; }
-const names = new Map();
-function nameOf(id) { return names.get(id) || id; }
-window.autoGrow = (el) => { el.style.height='auto'; el.style.height=Math.min(el.scrollHeight,110)+'px'; };
-window.doConnect = () => { client.connected ? client.disconnect() : client.connect(); };
-window.send = async () => {
-  const t = document.getElementById('text');
-  if (!t.value.trim()) return;
-  const text = t.value;
-  const ok = await client.sendText(text, currentTarget());
-  if (!ok) {
-    document.getElementById('hint').textContent = '未连接：文本未发送，请先点「连接中心」';
+
+function refreshNames() {
+  const sel = document.getElementById('target');
+  for (const opt of Array.from(sel.options)) {
+    opt.textContent = opt.value === '*' ? '所有人（广播）' : nameOf(opt.value);
+  }
+  for (const row of convRows) {
+    if (!row.senderId) continue;
+    const label = row.senderId === client.devId ? myLabel() : nameOf(row.senderId);
+    const sender = row.el.querySelector('.sender');
+    if (sender) sender.textContent = label;
+  }
+}
+
+function applyConvFilter() {
+  const empty = document.getElementById('convempty');
+  if (!convRows.length) {
+    if (empty) empty.style.display = 'none';
     return;
   }
-  addMsg('我', text, true);
-  t.value = ''; autoGrow(t);
+  let visible = 0;
+  for (const row of convRows) {
+    const show = row.always || row.conv === currentConv;
+    row.el.style.display = show ? '' : 'none';
+    if (show) visible += 1;
+  }
+  if (empty) empty.style.display = visible ? 'none' : '';
+}
+
+function switchConv() {
+  const value = document.getElementById('target').value || '*';
+  currentConv = value === '*' ? '*' : convOf(client.devId, value);
+  applyConvFilter();
+  const box = document.getElementById('messages');
+  requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
+}
+
+function currentTarget() {
+  return document.getElementById('target').value || '*';
+}
+
+document.getElementById('target').addEventListener('change', switchConv);
+
+const nameTrigger = document.getElementById('devName');
+nameTrigger.addEventListener('click', openNameModal);
+nameTrigger.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    openNameModal();
+  }
+});
+document.getElementById('nameInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    window.saveDeviceName();
+  } else if (e.key === 'Escape') {
+    window.closeNameModal();
+  }
+});
+document.getElementById('nameModal').addEventListener('click', (e) => {
+  if (e.target.id === 'nameModal') window.closeNameModal();
+});
+
+window.autoGrow = (el) => {
+  el.style.height = 'auto';
+  el.style.height = Math.min(el.scrollHeight, 110) + 'px';
 };
+
+window.doConnect = () => {
+  if (client.connected) client.disconnect();
+  else client.connect();
+};
+
+window.send = async () => {
+  const t = document.getElementById('text');
+  const text = t.value;
+  if (!text.trim()) return;
+  const ok = await client.sendText(text, currentTarget());
+  t.value = '';
+  autoGrow(t);
+  if (!ok) {
+    document.getElementById('hint').textContent = '未连接：消息已排队，重连后自动发送';
+  }
+};
+
 window.pickFile = () => document.getElementById('fileInput').click();
+
 window.sendFile = async (file) => {
   if (!file) return;
   if (file.size > 20 * 1024 * 1024) {
     alert('文件超过 20 MB，BLE 太慢，请用 App 走 SPP 通道');
+    document.getElementById('fileInput').value = '';
     return;
   }
-  const el = addFileMsg('我', file.name, file.size, 0);
   try {
-    await client.sendFile(file, (p) => {
-      const fill = el.querySelector('.pfill');
-      if (fill) fill.style.width = p + '%';
-    }, currentTarget());
-    const fs = el.querySelector('.fs');
-    if (fs) fs.textContent = fmtSize(file.size) + ' · 已发出';
+    await client.sendFile(file, null, currentTarget());
   } catch (e) {
-    const fs = el.querySelector('.fs');
-    if (fs) fs.textContent = '发送失败: ' + e.message;
+    document.getElementById('hint').textContent = '发送失败：' + e.message;
+  } finally {
+    document.getElementById('fileInput').value = '';
   }
-  document.getElementById('fileInput').value = '';
 };
-document.addEventListener('keydown', e => { if (e.ctrlKey && e.key === 'Enter') window.send(); });
+
+document.addEventListener('keydown', e => {
+  if (e.ctrlKey && e.key === 'Enter') window.send();
+});
 </script>
 </body>
 </html>

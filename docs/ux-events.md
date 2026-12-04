@@ -44,7 +44,7 @@ data:  { conversations: [ { id, kind: "public"|"direct", peer_id, name, unread }
 
 ```text
 event: message.added
-data:  { conversation_id, message: Message }
+data:  { conversation_id, message: Message, history?: true }
 
 event: message.status
 data:  { conversation_id, id,
@@ -53,6 +53,7 @@ data:  { conversation_id, id,
 ```
 
 - `message.added` 用于收到/回放/本地历史加载，UI 按 `(conversation_id, message.id)` 去重。
+- `history: true` 表示历史回放；自己的旧消息显示「已发送」，不显示排队/重试。
 - `message.status` 只更新已有消息的状态条，不新增消息。
 - 广播：`total` = 收件人快照数；`delivered_count` 由逐目标 receipt 累加。
 
@@ -60,16 +61,19 @@ data:  { conversation_id, id,
 
 ```text
 event: transfer.progress
-data:  { transfer_id, conversation_id, sent, total, percent }
+data:  { transfer_id, conversation_id, direction: out|in, peer_id,
+         name, size, sent, total, percent }
 
 event: transfer.state
-data:  { transfer_id, conversation_id,
+data:  { transfer_id, conversation_id, direction: out|in, peer_id,
+         name, size, total,
          state: queued|sending|paused|done|failed|cancelled|expired,
          error? }
 ```
 
 - 进度事件允许节流（如每 1% 或每 200ms 一次）。
 - `paused` 必须带原因（断线/等待对方）。
+- `direction` 是站在本机视角：`out` = 我发出，`in` = 我接收。
 
 ## 7. 错误
 
@@ -88,6 +92,8 @@ data:  { code, message, action, ref? }
 4. 文件必须显示进度、可取消；断线显示 `paused`，重连自动续传。
 5. 关闭窗口时若有 `sending/queued` 作业，必须二次确认。
 6. 设备名统一来自 `roster`；`client_id` 只在调试/冲突时显示短码。
+7. 文本消息提供复制按钮；自己的消息显示「我 (设备名)」。
+8. 文件卡片显示方向、进度和取消；完成后提供打开/下载入口。
 
 ## 9. Fixture
 
