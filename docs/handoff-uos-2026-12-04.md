@@ -46,13 +46,19 @@ cd /data/software/bluelink_server
 cp -a server/linux/server.py "server/linux/server.py.bak.$(date +%Y%m%d-%H%M%S)"
 ```
 
-方式 A（推荐，只拉一个文件）：
+方式 A（推荐，只拉一个文件；国内网络走 gh-proxy）：
 
 ```bash
 curl -fL --retry 3 -o /tmp/bluelink-server.py \
-  https://raw.githubusercontent.com/xiaobingzhou/bluelink/main/server/linux/server.py
+  "https://v4.gh-proxy.org/https://raw.githubusercontent.com/xiaobingzhou/bluelink/main/server/linux/server.py"
 grep -q "ensure_adapter_powered" /tmp/bluelink-server.py
 cp /tmp/bluelink-server.py server/linux/server.py
+```
+
+代理不可用时，去掉 `https://v4.gh-proxy.org/` 前缀直连：
+
+```text
+https://raw.githubusercontent.com/xiaobingzhou/bluelink/main/server/linux/server.py
 ```
 
 方式 B（拉 git 仓库再复制；仓库里没有构建好的 PWA，**不要**直接从 clone 运行服务）：
@@ -64,10 +70,11 @@ grep -q "ensure_adapter_powered" /tmp/bluelink-src/server/linux/server.py
 cp /tmp/bluelink-src/server/linux/server.py server/linux/server.py
 ```
 
-GitHub 直连失败时，给 URL 加代理前缀：
+GitHub 直连失败时，git clone 也可以套代理（代理不支持时改用方式 A）：
 
-```text
-https://v4.gh-proxy.org/https://raw.githubusercontent.com/xiaobingzhou/bluelink/main/server/linux/server.py
+```bash
+git clone --depth 1 \
+  https://v4.gh-proxy.org/https://github.com/xiaobingzhou/bluelink.git /tmp/bluelink-src
 ```
 
 确认补丁生效：
