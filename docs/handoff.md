@@ -8,9 +8,9 @@ UOS 真机验证的现场执行步骤见 `docs/handoff-uos-2026-12-04.md`。
 
 协议 v2：Server 有 Win / Linux 两套，Client 有 Windows GUI、Linux GUI、PWA 三种形态；文本和文件都走蓝牙存储转发，回执只有 accepted / delivered，不做 read。
 
-四个免安装包已上 GitHub Release：Windows/Linux × Server/Client。Linux 包自带 CPython + Tk，解压即用。真实手机 + Windows Server 的 BLE 端到端已确认可用。
+四个免安装包已上 GitHub Release：Windows/Linux × Server/Client。Linux 包自带 CPython + Tk，解压即用。真实手机 + Windows Server 的 BLE 端到端已确认可用；Windows Client ↔ Windows Server 的真机 BLE 双向也已验证通过（v0.5.1 修复 WinRT 下行通知后确认）。
 
-UOS 真机目前验证到：D-Bus、BlueZ 权限、GATT 服务注册都成功，卡在 `LEAdvertisingManager1.RegisterAdvertisement`。诊断补丁 `2707176` 已在 `main`，**不在当前发布资产里**，等待 UOS 复测。
+UOS 真机目前验证到：D-Bus、BlueZ 权限、GATT 服务注册都成功，卡在 `LEAdvertisingManager1.RegisterAdvertisement`。诊断补丁 `2707176` 已进入 v0.5.1 资产，仍等待 UOS 复测。
 
 ## 1. 硬约束（不可妥协）
 
@@ -27,35 +27,29 @@ UOS 真机目前验证到：D-Bus、BlueZ 权限、GATT 服务注册都成功，
 | 项 | 值 |
 |---|---|
 | GitHub | https://github.com/xiaobingzhou/bluelink |
-| Gitee | https://gitee.com/xiaobingzhou/bluelink（已同步 `main` + `v0.5.0`，remote 用 SSH） |
-| 分支 | `main`（HEAD 以 `git log -1` 为准）；Linux 修复提交 `2707176` |
-| 发布 tag | `v0.5.0` → `ee95cec` |
-| Release | https://github.com/xiaobingzhou/bluelink/releases/tag/v0.5.0（latest） |
+| Gitee | https://gitee.com/xiaobingzhou/bluelink（已同步 `main` + `v0.5.1`，remote 用 SSH） |
+| 分支 | `main`（HEAD 以 `git log -1` 为准） |
+| 发布 tag | `v0.5.1` → `c8c862f` |
+| Release | https://github.com/xiaobingzhou/bluelink/releases/tag/v0.5.1（latest） |
 | GitHub Pages | https://xiaobingzhou.github.io/bluelink/（已部署 `main`） |
 
-### v0.5.0 资产（已逐个核对 GitHub digest）
+### v0.5.1 资产
 
 | 资产 | 字节 | sha256 |
 |---|---:|---|
-| `bluelink-server-v0.5.0-windows-x64.zip` | 15,877,724 | `3e9553b708f48460433f57b6f1911a220c3edf8b244b9505cf2a7bdcc1c1422d` |
-| `bluelink-client-v0.5.0-windows-x64.zip` | 15,021,032 | `1856ae06c004654e05c5c43c92b01b4cd2631420d861e67173457cb5bb4d1171` |
-| `bluelink-server-v0.5.0-linux-x64.tar.gz` | 40,940,545 | `e0db5a673a61c2a3c9437ea23e52c9b61bf031f090e2e15d7a99223a36a0ffb3` |
-| `bluelink-client-v0.5.0-linux-x64.tar.gz` | 36,358,689 | `a7cf6166015cf6dc7d062bf9d886daebf3ee04400de2303148fe0379f3085bd4` |
+| `bluelink-server-v0.5.1-windows-x64.zip` | 15,919,341 | `d723a774bd3c49d02ff88c2e37bce4a0f275c71cac93977e70452bf46774b480` |
+| `bluelink-client-v0.5.1-windows-x64.zip` | 15,022,527 | `222ec7d71967025eabbdb32b3a1320d5bf3437109176d441de932e82f50f079d` |
+| `bluelink-server-v0.5.1-linux-x64.tar.gz` | 40,981,565 | `5bf65cb2d50b85684a05ebde2f8b06c62234e09160aa91dbb1accc89201ece0f` |
+| `bluelink-client-v0.5.1-linux-x64.tar.gz` | 36,361,493 | `3460a19cc91755ef508ca2ccad3472c0123dd74f377a0f6e974e100a81ab7a15` |
 
-- 四个资产都由 v0.5.0 tag（`ee95cec`）的 Actions 构建；`main` 之后的 `2707176` 只改了 Linux `server.py`，没有重新打包。
+- 资产由 v0.5.1 tag（`c8c862f`）的 Actions 构建；已下载并核对 GitHub `digest`。
 - 下载走代理：`https://v4.gh-proxy.org/https://github.com/...`。
-- 后续修复请发 **下一个 patch 版本**，不要移动已发布的 `v0.5.0` tag。
+- 已发布的 tag 不移动；后续修复发下一个 patch 版本。
 
-### 当前未发布的本地修复包（仅用于真机验证，不是 Release）
+### v0.5.0（上一版）
 
-| 包 | sha256 |
-|---|---|
-| `build/bluelink-client-v0.5.0-windows-x64-fix4.zip` | `7d7a6423f5e48420ae22b99ce30f0c565a85c6ab7cf9635f7e4c80095e466827` |
-| `build/bluelink-server-v0.5.0-windows-x64-fix4.zip` | `99151e62c15bda513f1c159152996f57d2820d3f56fe435aef4c14cd6b2eecd1` |
-
-- fix4 Client 含 WinRT 下行通知修复（`characteristic_value`）、通知 handler 保活、`client.log`。
-- fix4 Server 含 `server.log`、控制台自定义设备名显示、控制台/PWA 的 GitHub 项目与 Pages 入口。
-- 真机验证通过后，再统一重打四包并发下一个 patch 版本；不要用这些本地包覆盖 v0.5.0 Release。
+- tag `ee95cec`，Release 仍保留；不要移动或覆盖。
+- v0.5.0 不包含 WinRT 下行通知修复、日志和 UOS 广播修复。
 
 ## 3. 包结构与运行时
 
@@ -176,11 +170,13 @@ bluelink_client/
 
 已通过：
 
-- 四个 v0.5.0 资产与 GitHub Release `digest` 完全一致。
+- **v0.5.1 四个资产**：已下载并核对 GitHub Release `digest`，全部一致；Windows 包内含完整 PWA 图标和 `characteristic_value` 修复。
+- 四个 v0.5.0 资产与 GitHub Release `digest` 完全一致（上一版）。
 - CI Linux Server 包（Ubuntu 20.04）：导入、`--doctor`（裸容器仅 D-Bus 一项 `[X]`）、证书生成、`ssl.load_cert_chain`。
 - **v0.5.0 Linux Server 发布包本体**：用假 BlueZ 跑通 GATT 树/广播注册/HELLO_ACK/名册/文本投递/`StartNotify`/缺少 BlueZ 错误退出（解释器用包内 `runtime/bin/python3`）。
 - CI Linux Client 包（Ubuntu 20.04 + Xvfb）：Tk 9.0 根窗口、`tests/conformance/test_ui_tk.py`。
 - **真实手机 + Windows Server（PWA）**：BLE 发现/连接/文本端到端已确认可用。
+- **Windows Client ↔ Windows Server（WinRT）**：fix4 两端实连验证通过；文本/心跳保持/重连正常，确认 `characteristic_value` 下行修复有效。
 - **ARM64（aarch64）**：源码已支持 `--arch arm64` / `manylinux2014_aarch64`；在 QEMU arm64 容器里构建 Server/Client 包，Server 依赖+证书+SSL、Client Tk 9.0 + `test_ui_tk.py`、假 BlueZ 全闭环均通过。
 - Docker 假 BlueZ：GATT/广播注册/HELLO/名册/文本投递/缺少 BlueZ 错误退出（`2707176` 后重跑通过）。
 - `test_v2_hub.py`、`test_v2_client.py`、`test_web_client.mjs`、`server/win/test_ble_startup.py`、`server/win/test_frame.py`。
@@ -190,7 +186,6 @@ bluelink_client/
 
 未验证 / 待办：
 
-- **Windows Client ↔ Windows Server 真实 BLE 双向**：本次修了 WinRT 下行通知取值；还需在两台真机上跑文本/文件/心跳重连确认。
 - UOS 真机 BLE 广播能否注册成功（当前卡点）。
 - Linux/UOS Server + 手机 PWA 的完整端到端（Windows Server 已确认）。
 - ARM64 发布资产尚未发布（构建与模拟验证已完成）。
@@ -363,14 +358,15 @@ https://v4.gh-proxy.org/https://github.com/xiaobingzhou/bluelink/releases/downlo
 16. **日志**：Server `server.log`、Client `client.log`，单文件约 1MB，自动轮转为 `.1`；日志不含消息正文/文件内容。
 17. **WinRT 通知取值**：`GattValueChangedEventArgs` 只有 `characteristic_value`，没有 `.value`；用错会让所有下行通知抛异常，表现为“连上后约 10 秒心跳超时”。回归测试见 `tests/conformance/test_winrt_transport.py`。
 18. **WinRT 事件保活**：`add_value_changed` 的回调必须由 transport 持有，断开时先 `remove_value_changed(token)` 再 `close()`；否则回调可能被 GC 或触发 `E_ABORT`。
+19. **PWA 图标**：`icon.svg` 是源文件，`icon-192/512.png`、`icon-maskable-512.png`、`apple-touch-icon.png` 必须一起更新；只改 SVG 会导致安装后的 PWA 仍用旧 PNG（可能显示成不完整的蓝牙符号）。
 
 ## 11. 建议的下一步
 
 1. **UOS 广播**：按 `docs/handoff-uos-2026-12-04.md` 复测；根据新日志判断是电源/rfkill、广播实例占用，还是适配器不支持 Peripheral。
 2. **Linux/UOS 真机闭环**：UOS/Linux Server + 手机 PWA，跑文本/文件双向、离线回放、断点续传（Windows Server 已确认）。
-3. **修复验证后发下一个 patch 版本**：重新构建四包，更新 README 的 UOS 兼容性说明。
+3. **v0.5.1 已发布**：四个资产已核对字节/sha256；UOS 兼容性说明继续按复测结果更新。
 4. **ARM64**：构建/模拟验证已完成；是否随下一个版本发布 aarch64 资产待用户决定。
-5. **Gitee 镜像**：已同步 `main` + `v0.5.0`；后续发版时记得同时推 tag（`origin` 已改为 SSH）。
+5. **Gitee 镜像**：已同步 `main` + `v0.5.1`；后续发版时记得同时推 tag（`origin` 已改为 SSH）。
 6. **README 清理**：仍有少量 `center` 旧路径和“独立前端包”旧描述，后续统一。
 
 ## 12. 验收口径

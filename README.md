@@ -11,6 +11,8 @@ Win / Linux / Android 手机 / Android 平板四台设备，只用蓝牙互通�
 
 PWA 和控制台底部都提供「GitHub 项目 / GitHub Pages 网页版」入口，放在发送区下方，避免打断连接和发送主流程。
 
+如果安装到桌面后仍显示旧的 BlueLink 图标，卸载应用/清除站点数据后重新安装即可（浏览器会缓存安装时的图标）。
+
 ## 下载即用（Windows 中心）
 
 从 [Releases](https://github.com/xiaobingzhou/bluelink/releases/latest) 下载
