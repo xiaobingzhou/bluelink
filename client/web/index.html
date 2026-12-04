@@ -90,6 +90,10 @@
     border-right:1.5px solid var(--dim);border-bottom:1.5px solid var(--dim);
     transform:translateY(-70%) rotate(45deg);pointer-events:none; }
   .hint { font-size:10.5px;color:var(--dim);margin-top:8px;text-align:center; }
+  .site-links { display:flex;justify-content:center;gap:8px;margin-top:4px;
+    font-size:11px;color:var(--dim); }
+  .site-links a { color:var(--dim);text-decoration:none;padding:2px 4px;border-radius:4px; }
+  .site-links a:hover, .site-links a:focus-visible { color:var(--primary2);text-decoration:underline; }
   .modal { position:fixed;inset:0;background:rgba(0,0,0,.55);display:grid;place-items:center;
     padding:20px;z-index:50;backdrop-filter:blur(2px); }
   .modal-card { width:min(360px,100%);background:var(--surface);border:1px solid var(--border);
@@ -152,6 +156,13 @@
     <input type="file" id="fileInput" style="display:none">
   </div>
   <div class="hint" id="hint">短文本即时发送 · 文件走 BLE 分片（断点续传）· >20 MB 请用 App</div>
+  <div class="site-links">
+    <a href="https://github.com/xiaobingzhou/bluelink" target="_blank" rel="noopener noreferrer"
+       title="https://github.com/xiaobingzhou/bluelink">GitHub 项目</a>
+    <span>·</span>
+    <a href="https://xiaobingzhou.github.io/bluelink/" target="_blank" rel="noopener noreferrer"
+       title="https://xiaobingzhou.github.io/bluelink/">GitHub Pages 网页版</a>
+  </div>
 </div>
 
 <div class="modal" id="nameModal" hidden>
