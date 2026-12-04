@@ -51,7 +51,7 @@ UOS 真机目前验证到：D-Bus、BlueZ 权限、GATT 服务注册都成功，
 | 包 | sha256 |
 |---|---|
 | `build/bluelink-client-v0.5.0-windows-x64-fix4.zip` | `7d7a6423f5e48420ae22b99ce30f0c565a85c6ab7cf9635f7e4c80095e466827` |
-| `build/bluelink-server-v0.5.0-windows-x64-fix4.zip` | `fe3c5b814fe3f234329ab583e043b63b1aaf6b10badc025508d8e84a0e3f4f72` |
+| `build/bluelink-server-v0.5.0-windows-x64-fix4.zip` | `e3e934ef0d8eb4fc68bffae6e8c098143ae788bd4415c2cf2394465c27f0d275` |
 
 - fix4 Client 含 WinRT 下行通知修复（`characteristic_value`）、通知 handler 保活、`client.log`。
 - fix4 Server 含 `server.log`、控制台自定义设备名显示、控制台/PWA 的 GitHub 项目与 Pages 入口。
