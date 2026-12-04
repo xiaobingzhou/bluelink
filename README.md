@@ -26,6 +26,17 @@ Win / Linux / Android 手机 / Android 平板四台设备，只用蓝牙互通�
 
 > 独立前端 zip 不再随 Release 发布：中心包已包含 `client/web/dist`，公网 PWA 由 GitHub Pages 提供。
 
+### 发布包说明
+
+Release 目前提供两个 **Windows x64** 包：
+
+- `bluelink-<版本>-windows-x64.zip`：Server（中心），含蓝牙服务端、PWA、控制台和运行时。
+- `bluelink-client-<版本>-windows-x64.zip`：Windows GUI Client，含 WinRT 传输和 tkinter 界面。
+
+Linux 暂不提供二进制发布包，按源码运行：
+Server 用 `server/linux/` + `server/linux/requirements.txt`；Client 用 `client/` +
+`client/requirements-linux.txt`（见下文「Linux GUI 客户端」）。
+
 ### Windows GUI 客户端（免证书）
 
 下载 `bluelink-client-<版本>-windows-x64.zip`，解压双击 `start.bat`：原生窗口，
