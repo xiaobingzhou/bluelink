@@ -165,7 +165,7 @@ class WinRTTransport:
             raise ConnectionError("未找到 BlueLink 服务")
 
         async def characteristic(uuid):
-            result = await service.get_characteristics_async(uuid)
+            result = await service.get_characteristics_for_uuid_async(uuid)
             if result.status != GattCommunicationStatus.SUCCESS or not result.characteristics:
                 raise ConnectionError(f"未找到特征 {uuid}")
             return result.characteristics[0]
