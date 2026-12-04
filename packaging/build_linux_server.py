@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""Build a portable Linux x64 server package (bundled CPython, no install).
+
+Run on Linux (or inside Docker):
+    python packaging/build_linux_server.py --tag v0.5.0 \
+        --python-tar build/linux-cache/python-linux.tar.gz \
+        --out build/bluelink-server-v0.5.0-linux-x64.tar.gz
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+BUILD = REPO / "build"
+LINUX = REPO / "server" / "linux"
+SHARED = REPO / "shared"
+SERVER_SHARED = REPO / "server" / "shared"
+WEB_DIST = REPO / "client" / "web" / "dist"
+VIEWER = REPO / "server" / "win" / "viewer.html"
+
+START = """#!/bin/sh
+# BlueLink Linux Server - portable launcher (no Python install needed).
+set -eu
+cd "$(dirname "$0")"
+exec ./runtime/bin/python3 server/linux/server.py "$@"
+"""
+
+README = """BlueLink Linux Server（免安装）
+================================
+
+1. 解压：
+   tar -xzf bluelink-server-{tag}-linux-x64.tar.gz
+   cd bluelink_server
+
+2. 前置条件（只依赖系统蓝牙，不需要 Python/Node）：
+   - Linux x86_64
+   - BlueZ + D-Bus 已安装（Debian/Ubuntu: sudo apt install bluez dbus）
+   - 注册 GATT/广播通常需要 root 或 CAP_NET_ADMIN
+
+3. 启动：
+   ./start.sh
+   启动后打开：https://localhost:9443/console
+   手机访问控制台显示的局域网地址（同一 Wi-Fi，仅用于加载页面）。
+
+4. 自检：
+   ./start.sh --doctor
+
+5. 常用参数：
+   ./start.sh --port 9444
+   ./start.sh --adapter /org/bluez/hci1
+
+数据目录在 server/linux/（inbox/outbox/certs/state.json）。
+文本和文件只走蓝牙；Wi-Fi 只用于加载 PWA/控制台。
+"""
+
+
+def log(msg: str) -> None:
+    print(f"[build_linux_server] {msg}", flush=True)
+
+
+def run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, check=True, **kwargs)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--tag", default="dev")
+    parser.add_argument("--python-tar", required=True)
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--index-url", default="https://pypi.tuna.tsinghua.edu.cn/simple")
+    parser.add_argument("--stage", default=str(BUILD / "stage-linux-server"))
+    args = parser.parse_args()
+
+    py_tar = Path(args.python_tar).resolve()
+    out = Path(args.out).resolve()
+    stage = Path(args.stage).resolve()
+    if not py_tar.exists():
+        raise SystemExit(f"缺少 Python 运行时压缩包：{py_tar}")
+    if not (WEB_DIST / "index.html").exists():
+        raise SystemExit("缺少 client/web/dist，请先在 client/web 执行 npm run build")
+
+    shutil.rmtree(stage, ignore_errors=True)
+    root = stage / "bluelink_server"
+    root.mkdir(parents=True)
+    log(f"解压 Python 运行时到 {root / 'runtime'}")
+    with tarfile.open(py_tar) as zf:
+        zf.extractall(stage, filter="fully_trusted")
+    (stage / "python").rename(root / "runtime")
+    runtime = root / "runtime"
+
+    log("安装 Linux 依赖（强制 manylinux2014 / glibc 2.17 兼容轮子）")
+    wheels = Path("/tmp/bluelink-linux-wheels")
+    shutil.rmtree(wheels, ignore_errors=True)
+    wheels.mkdir(parents=True)
+    run([str(runtime / "bin" / "python3"), "-m", "pip", "download",
+         "--no-cache-dir", "--disable-pip-version-check",
+         "--only-binary=:all:", "--platform", "manylinux2014_x86_64",
+         "--python-version", "3.12", "--implementation", "cp",
+         "--abi", "cp312", "--abi", "abi3", "--abi", "none",
+         "--index-url", args.index_url,
+         "-d", str(wheels), "-r", str(LINUX / "requirements.txt")])
+    run([str(runtime / "bin" / "python3"), "-m", "pip", "install",
+         "--no-cache-dir", "--disable-pip-version-check",
+         "--no-index", "--find-links", str(wheels),
+         "-r", str(LINUX / "requirements.txt")])
+
+    log("复制服务端源码")
+    for target_rel, source in (
+        ("server/linux/server.py", LINUX / "server.py"),
+        ("server/linux/README.md", LINUX / "README.md"),
+        ("server/win/viewer.html", VIEWER),
+    ):
+        target = root / target_rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+    for name in ("shared", "server/shared"):
+        target = root / name
+        target.mkdir(parents=True, exist_ok=True)
+        source_dir = SHARED if name == "shared" else SERVER_SHARED
+        for path in source_dir.glob("*.py"):
+            shutil.copy2(path, target / path.name)
+    shutil.copytree(WEB_DIST, root / "client" / "web" / "dist")
+
+    (root / "start.sh").write_text(START, encoding="utf-8")
+    os.chmod(root / "start.sh", 0o755)
+    (root / "README.txt").write_text(README.format(tag=args.tag), encoding="utf-8")
+    (root / "VERSION.txt").write_text(
+        f"BlueLink Linux Server {args.tag}\n"
+        f"built {datetime.now(timezone.utc):%Y-%m-%d %H:%M:%S UTC}\n",
+        encoding="utf-8",
+    )
+
+    for cache in root.rglob("__pycache__"):
+        shutil.rmtree(cache, ignore_errors=True)
+    for path in (root / "server/linux/inbox", root / "server/linux/outbox",
+                 root / "server/linux/certs", root / "server/linux/transfers"):
+        shutil.rmtree(path, ignore_errors=True)
+
+    log("冒烟：导入依赖")
+    run([str(runtime / "bin" / "python3"), "-c",
+         "import dbus_fast, cryptography, qrcode; print('deps ok')"])
+
+    out.parent.mkdir(parents=True, exist_ok=True)
+    log(f"打包 {out}")
+    run(["tar", "-czf", str(out), "-C", str(stage), "bluelink_server"])
+    log(f"完成：{out}（{out.stat().st_size / 1024 / 1024:.1f} MB）")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

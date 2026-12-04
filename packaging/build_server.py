@@ -309,7 +309,7 @@ def main(argv: list[str] | None = None) -> int:
     major_minor = ".".join(args.python_version.split(".")[:2])
     dll = f"python{major_minor.replace('.', '')}"
     out = Path(args.out).resolve() if args.out else (
-        BUILD / f"bluelink-{args.tag}-windows-x64.zip"
+        BUILD / f"bluelink-server-{args.tag}-windows-x64.zip"
     )
 
     stage = Path(args.stage).resolve() if args.stage else BUILD / "stage"

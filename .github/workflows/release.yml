@@ -48,12 +48,16 @@ jobs:
         shell: bash
         run: npm run build
 
-      - name: Build Windows packages
+      - name: Build Windows server package
         shell: bash
         run: |
           python packaging/build_server.py \
             --tag "$TAG" \
-            --out "bluelink-${TAG}-windows-x64.zip"
+            --out "bluelink-server-${TAG}-windows-x64.zip"
+
+      - name: Build Windows client package
+        shell: bash
+        run: |
           python packaging/build_client.py \
             --tag "$TAG" \
             --out "bluelink-client-${TAG}-windows-x64.zip"
@@ -63,7 +67,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ASSETS="bluelink-${TAG}-windows-x64.zip bluelink-client-${TAG}-windows-x64.zip"
+          ASSETS="bluelink-server-${TAG}-windows-x64.zip bluelink-client-${TAG}-windows-x64.zip"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" $ASSETS --clobber
           elif [ "${{ github.event_name }}" = "push" ] || [ "${{ inputs.publish }}" = "true" ]; then
@@ -80,3 +84,61 @@ jobs:
           if [ "${{ inputs.publish }}" = "true" ]; then
             gh release edit "$TAG" --draft=false --latest
           fi
+
+  linux:
+    needs: package
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: client/web/package-lock.json
+
+      - name: Install dependencies
+        working-directory: client/web
+        run: npm ci
+
+      - name: Build PWA
+        working-directory: client/web
+        run: npm run build
+
+      - name: Download portable CPython
+        run: |
+          curl -fL --retry 3 -o /tmp/python-linux.tar.gz \
+            "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16+20261201-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
+
+      - name: Build Linux server package
+        run: |
+          python packaging/build_linux_server.py \
+            --tag "$TAG" \
+            --python-tar /tmp/python-linux.tar.gz \
+            --stage /tmp/stage-server \
+            --out "bluelink-server-${TAG}-linux-x64.tar.gz"
+
+      - name: Build Linux client package
+        run: |
+          python packaging/build_linux_client.py \
+            --tag "$TAG" \
+            --python-tar /tmp/python-linux.tar.gz \
+            --stage /tmp/stage-client \
+            --out "bluelink-client-${TAG}-linux-x64.tar.gz"
+
+      - name: Upload Linux assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$TAG" \
+            "bluelink-server-${TAG}-linux-x64.tar.gz" \
+            "bluelink-client-${TAG}-linux-x64.tar.gz" \
+            --clobber

@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Build a portable Linux x64 GUI client package (bundled CPython + Tk).
+
+Run on Linux (or inside Docker):
+    python packaging/build_linux_client.py --tag v0.5.0 \
+        --python-tar build/linux-cache/python-linux.tar.gz \
+        --out build/bluelink-client-v0.5.0-linux-x64.tar.gz
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import subprocess
+import tarfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+BUILD = REPO / "build"
+CLIENT = REPO / "client"
+SHARED = REPO / "shared"
+CLIENT_FILES = ("client.py", "core.py", "ui_tk.py", "transport_bluez.py",
+                "requirements-linux.txt")
+
+START = """#!/bin/sh
+# BlueLink Linux Client - portable launcher (no Python install needed).
+set -eu
+cd "$(dirname "$0")"
+export PYTHONPATH="$PWD/shared:${PYTHONPATH:-}"
+exec ./runtime/bin/python3 client/client.py "$@"
+"""
+
+README = """BlueLink Linux Client（免安装）
+================================
+
+1. 解压：
+   tar -xzf bluelink-client-{tag}-linux-x64.tar.gz
+   cd bluelink_client
+
+2. 前置条件：
+   - Linux x86_64 桌面环境（需要 X11/Wayland 显示）
+   - BlueZ + D-Bus（Debian/Ubuntu: sudo apt install bluez dbus）
+   - 蓝牙适配器；同一块适配器不能同时跑服务端和客户端
+
+3. 启动：
+   ./start.sh
+
+4. 自检：
+   ./start.sh --doctor
+
+首次使用：在窗口里点「扫描」选择 BlueLink 服务端，或手动填蓝牙 MAC。
+配置与收件箱在 client/ 下（config.json / inbox/）。
+数据只走蓝牙；不需要安装 Python/Node，也不需要 HTTPS 证书。
+"""
+
+
+def log(msg: str) -> None:
+    print(f"[build_linux_client] {msg}", flush=True)
+
+
+def run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, check=True, **kwargs)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--tag", default="dev")
+    parser.add_argument("--python-tar", required=True)
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--index-url", default="https://pypi.tuna.tsinghua.edu.cn/simple")
+    parser.add_argument("--stage", default="/tmp/bluelink-client-stage")
+    args = parser.parse_args()
+
+    py_tar = Path(args.python_tar).resolve()
+    out = Path(args.out).resolve()
+    stage = Path(args.stage).resolve()
+    if not py_tar.exists():
+        raise SystemExit(f"缺少 Python 运行时压缩包：{py_tar}")
+
+    shutil.rmtree(stage, ignore_errors=True)
+    root = stage / "bluelink_client"
+    root.mkdir(parents=True)
+    log(f"解压 Python 运行时到 {root / 'runtime'}")
+    with tarfile.open(py_tar) as zf:
+        zf.extractall(stage, filter="fully_trusted")
+    (stage / "python").rename(root / "runtime")
+    runtime = root / "runtime"
+
+    log("安装 Linux 客户端依赖（manylinux2014）")
+    wheels = Path("/tmp/bluelink-client-wheels")
+    shutil.rmtree(wheels, ignore_errors=True)
+    wheels.mkdir(parents=True)
+    run([str(runtime / "bin" / "python3"), "-m", "pip", "download",
+         "--no-cache-dir", "--disable-pip-version-check",
+         "--only-binary=:all:", "--platform", "manylinux2014_x86_64",
+         "--python-version", "3.12", "--implementation", "cp",
+         "--abi", "cp312", "--abi", "abi3", "--abi", "none",
+         "--index-url", args.index_url,
+         "-d", str(wheels), "-r", str(CLIENT / "requirements-linux.txt")])
+    run([str(runtime / "bin" / "python3"), "-m", "pip", "install",
+         "--no-cache-dir", "--disable-pip-version-check",
+         "--no-index", "--find-links", str(wheels),
+         "-r", str(CLIENT / "requirements-linux.txt")])
+
+    log("复制客户端源码")
+    client_dir = root / "client"
+    client_dir.mkdir()
+    for name in CLIENT_FILES:
+        shutil.copy2(CLIENT / name, client_dir / name)
+    shared_dir = root / "shared"
+    shared_dir.mkdir()
+    for path in SHARED.glob("*.py"):
+        shutil.copy2(path, shared_dir / path.name)
+
+    (root / "start.sh").write_text(START, encoding="utf-8")
+    os.chmod(root / "start.sh", 0o755)
+    (root / "README.txt").write_text(README.format(tag=args.tag), encoding="utf-8")
+    (root / "VERSION.txt").write_text(
+        f"BlueLink Linux Client {args.tag}\n"
+        f"built {datetime.now(timezone.utc):%Y-%m-%d %H:%M:%S UTC}\n",
+        encoding="utf-8",
+    )
+
+    for cache in root.rglob("__pycache__"):
+        shutil.rmtree(cache, ignore_errors=True)
+    shutil.rmtree(root / "client" / "inbox", ignore_errors=True)
+    (root / "client" / "config.json").unlink(missing_ok=True)
+
+    log("冒烟：Tk / dbus-fast / ui 导入")
+    run([str(runtime / "bin" / "python3"), "-c",
+         "import tkinter, dbus_fast; print('deps ok', tkinter.TkVersion)"])
+    run([str(runtime / "bin" / "python3"), "-c", "import ui_tk; print('ui ok')"],
+        cwd=root, env={**os.environ, "PYTHONPATH": f"{root}/shared:{root}/client"})
+
+    out.parent.mkdir(parents=True, exist_ok=True)
+    log(f"打包 {out}")
+    run(["tar", "-czf", str(out), "-C", str(stage), "bluelink_client"])
+    log(f"完成：{out}（{out.stat().st_size / 1024 / 1024:.1f} MB）")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -12,7 +12,7 @@ Win / Linux / Android 手机 / Android 平板四台设备，只用蓝牙互通�
 ## 下载即用（Windows 中心）
 
 从 [Releases](https://github.com/xiaobingzhou/bluelink/releases/latest) 下载
-`bluelink-<版本>-windows-x64.zip`，解压到可写目录，双击 `start.bat`。
+`bluelink-server-<版本>-windows-x64.zip`，解压到可写目录，双击 `start.bat`。
 
 - 自带 CPython 3.12 + WinRT + cryptography，**不需要安装 Python / Node.js**，也不需要联网。
 - 首次启动自动生成自签 HTTPS 证书；Windows 防火墙提示时允许「专用网络」。
@@ -28,14 +28,26 @@ Win / Linux / Android 手机 / Android 平板四台设备，只用蓝牙互通�
 
 ### 发布包说明
 
-Release 目前提供两个 **Windows x64** 包：
+Release 提供 **Windows x64** 和 **Linux x86_64** 包：
 
-- `bluelink-<版本>-windows-x64.zip`：Server（中心），含蓝牙服务端、PWA、控制台和运行时。
+- `bluelink-server-<版本>-windows-x64.zip`：Windows Server（中心），含蓝牙服务端、PWA、控制台和运行时。
 - `bluelink-client-<版本>-windows-x64.zip`：Windows GUI Client，含 WinRT 传输和 tkinter 界面。
+- `bluelink-server-<版本>-linux-x64.tar.gz`：Linux Server（免安装，自带 Python 运行时）。
+- `bluelink-client-<版本>-linux-x64.tar.gz`：Linux GUI Client（免安装，自带 Python + Tk）。
 
-Linux 暂不提供二进制发布包，按源码运行：
-Server 用 `server/linux/` + `server/linux/requirements.txt`；Client 用 `client/` +
-`client/requirements-linux.txt`（见下文「Linux GUI 客户端」）。
+Linux 包解压后直接运行（系统需要 `bluez` / `dbus`）：
+
+```bash
+tar -xzf bluelink-server-<版本>-linux-x64.tar.gz
+cd bluelink_server && sudo ./start.sh
+```
+
+```bash
+tar -xzf bluelink-client-<版本>-linux-x64.tar.gz
+cd bluelink_client && ./start.sh
+```
+
+目前 Linux 只提供 x86_64；ARM64（麒麟/飞腾）暂未打包。
 
 ### Windows GUI 客户端（免证书）
 
@@ -46,7 +58,14 @@ Server 用 `server/linux/` + `server/linux/requirements.txt`；Client 用 `clien
 
 ### Linux GUI 客户端
 
-在另一台 Linux 设备上：
+优先下载 Release 里的 `bluelink-client-<版本>-linux-x64.tar.gz`，解压运行：
+
+```bash
+tar -xzf bluelink-client-<版本>-linux-x64.tar.gz
+cd bluelink_client && ./start.sh
+```
+
+源码运行（开发/非 x86_64）：
 ```bash
 sudo apt install python3-tk dbus
 pip3 install -r client/requirements-linux.txt

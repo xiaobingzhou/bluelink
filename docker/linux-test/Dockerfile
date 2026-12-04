@@ -26,7 +26,7 @@ RUN if [ -n "$APT_MIRROR" ] && [ -f /etc/apt/sources.list.d/debian.sources ]; th
     && rm -rf /var/lib/apt/lists/*
 
 ARG PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
-RUN pip install --no-cache-dir -i "$PIP_INDEX_URL" dbus-fast==5.2.0 cryptography==51.0.0 qrcode==8.2
+RUN pip install --no-cache-dir -i "$PIP_INDEX_URL" dbus-fast==5.2.0 cryptography==46.0.3 qrcode==8.2
 
 WORKDIR /app
 COPY . /app
