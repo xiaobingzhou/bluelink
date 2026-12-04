@@ -46,6 +46,17 @@ UOS 真机目前验证到：D-Bus、BlueZ 权限、GATT 服务注册都成功，
 - 下载走代理：`https://v4.gh-proxy.org/https://github.com/...`。
 - 后续修复请发 **下一个 patch 版本**，不要移动已发布的 `v0.5.0` tag。
 
+### 当前未发布的本地修复包（仅用于真机验证，不是 Release）
+
+| 包 | sha256 |
+|---|---|
+| `build/bluelink-client-v0.5.0-windows-x64-fix4.zip` | `7d7a6423f5e48420ae22b99ce30f0c565a85c6ab7cf9635f7e4c80095e466827` |
+| `build/bluelink-server-v0.5.0-windows-x64-fix3.zip` | `c5d51d507f3a8bb281ef28edd30726d1f899adf9581a4ff80058107f8e77e5e4` |
+
+- fix4 Client 含 WinRT 下行通知修复（`characteristic_value`）、通知 handler 保活、`client.log`。
+- fix3 Server 含 `server.log`、控制台自定义设备名显示。
+- 真机验证通过后，再统一重打四包并发下一个 patch 版本；不要用这些本地包覆盖 v0.5.0 Release。
+
 ## 3. 包结构与运行时
 
 ### Windows Server（`bluelink-server-*-windows-x64.zip`）
@@ -123,12 +134,17 @@ bluelink_client/
 - 单实例互斥、BLE 预检、广播重试 3 次、失败降级：`ble_error` 显示在控制台红色错误条。
 - `--doctor` 检查适配器外设角色、端口、证书、网页产物、二维码。
 - 已在本机真机跑通（适配器支持外设角色时）。
+- 控制台消息发送者按名册显示自定义设备名；本机标题显示 `--name`（默认 BlueLink）。
+- 运行日志：`server/server.log`。
 
 ### Windows Client（`client/` + WinRT）
 
 - 原生 tkinter 窗口，不需要管理员/证书；扫描或手填服务端 MAC。
 - 本地回显、消息状态/重试、文件进度/取消、历史“已发送”、会话过滤、复制。
 - 顶部点设备名可改名，`config.json` 持久化并广播 `profile`。
+- 下行通知取 `GattValueChangedEventArgs.characteristic_value`；事件 handler 和 token 由 transport 持有，断开时先 `remove_value_changed` 再关设备。
+- 运行日志：`client/client.log`。
+- `b70892f` 修复：`GattValueChangedEventArgs` 只有 `characteristic_value`；之前误用 `.value`，所有下行通知静默失败，表现为连上后约 10 秒心跳超时。
 
 ### Linux Server（`server/linux/`）
 
@@ -167,10 +183,13 @@ bluelink_client/
 - **ARM64（aarch64）**：源码已支持 `--arch arm64` / `manylinux2014_aarch64`；在 QEMU arm64 容器里构建 Server/Client 包，Server 依赖+证书+SSL、Client Tk 9.0 + `test_ui_tk.py`、假 BlueZ 全闭环均通过。
 - Docker 假 BlueZ：GATT/广播注册/HELLO/名册/文本投递/缺少 BlueZ 错误退出（`2707176` 后重跑通过）。
 - `test_v2_hub.py`、`test_v2_client.py`、`test_web_client.mjs`、`server/win/test_ble_startup.py`、`server/win/test_frame.py`。
+- `test_winrt_transport.py` 用假 WinRT 对象验证：特征查找走 `get_characteristics_for_uuid_async`，通知取值走 `characteristic_value`，并验证 handler/token 保留与断开时移除。
+- 客户端/服务端 `--doctor` 实测会生成 `client.log` / `server.log`；1MB 轮转单测通过。
 - GitHub Pages 已部署；`icon.svg` 返回 200。
 
 未验证 / 待办：
 
+- **Windows Client ↔ Windows Server 真实 BLE 双向**：本次修了 WinRT 下行通知取值；还需在两台真机上跑文本/文件/心跳重连确认。
 - UOS 真机 BLE 广播能否注册成功（当前卡点）。
 - Linux/UOS Server + 手机 PWA 的完整端到端（Windows Server 已确认）。
 - ARM64 发布资产尚未发布（构建与模拟验证已完成）。
@@ -341,6 +360,8 @@ https://v4.gh-proxy.org/https://github.com/xiaobingzhou/bluelink/releases/downlo
 14. **tag 策略**：已发布 tag 不移动；修复发新 patch 版本。
 15. **数据通道**：任何“用局域网/HTTP 传文件”的捷径都违反硬约束，不要引入。
 16. **日志**：Server `server.log`、Client `client.log`，单文件约 1MB，自动轮转为 `.1`；日志不含消息正文/文件内容。
+17. **WinRT 通知取值**：`GattValueChangedEventArgs` 只有 `characteristic_value`，没有 `.value`；用错会让所有下行通知抛异常，表现为“连上后约 10 秒心跳超时”。回归测试见 `tests/conformance/test_winrt_transport.py`。
+18. **WinRT 事件保活**：`add_value_changed` 的回调必须由 transport 持有，断开时先 `remove_value_changed(token)` 再 `close()`；否则回调可能被 GC 或触发 `E_ABORT`。
 
 ## 11. 建议的下一步
 

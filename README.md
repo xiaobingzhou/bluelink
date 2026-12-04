@@ -227,6 +227,7 @@ iPhone/iPad 需用 Bluefy；Linux Chrome 需先在 `chrome://flags/#enable-web-b
 - BLE 广播启动失败（WinError 316/适配器不支持外设角色）会让中心直接退出；现在预检 + 重试 + 降级，控制台显示原因
 - 重复双击会启动第二个中心抢广播；现在单实例互斥，提示先关闭旧窗口/残留 `python.exe`
 - Windows Client 特征查找误用了带 cache-mode 的 `get_characteristics_async`，连接报 `'UUID' object cannot be interpreted as an integer`；改用 `get_characteristics_for_uuid_async`
+- Windows Client 下行通知误取 `GattValueChangedEventArgs.value`（实际只有 `characteristic_value`），所有通知静默失败，表现为连上后约 10 秒心跳超时；已修正并加回归测试
 
 ## 真机验证清单（发布门槛）
 
@@ -256,14 +257,6 @@ iPhone/iPad 需用 Bluefy；Linux Chrome 需先在 `chrome://flags/#enable-web-b
 - Windows Server：`server\server.log`；Windows/Linux Client：`client\client.log`；Linux Server：`server/linux/server.log`。
 - 单个日志约 1MB 封顶，写满后转存为 `.1`，每个程序最多保留两个文件（约 2MB）。
 - 日志只记录连接、状态、投递和错误，不写聊天正文或文件内容；排查问题先看这里。
-
-## 日志
-
-- Windows Server：`server\server.log`
-- Windows/Linux Client：`client\client.log`
-- Linux Server：`server/linux/server.log`
-- 单文件约 1MB 自动轮转为 `.1`，每个程序最多保留两个文件（约 2MB）。
-- 日志只记录连接、状态、投递和错误；不记录消息正文或文件内容。
 
 ## 文档
 
