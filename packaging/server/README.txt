@@ -17,6 +17,15 @@ BlueLink 中心（Windows x64 免安装包）
 3. 本机浏览器自动打开 https://localhost:9443/console 。
    首次证书警告：选择“高级 → 继续访问”。
 
+   入口说明（Windows 包与 Linux 包不同，别走错）：
+   - https://localhost:9443/ 和 /console ：本机是控制台（发文本/文件、看消息）
+   - https://localhost:9443/app          ：本机网页客户端，点“连接中心”可连
+                                          另一台 BlueLink 设备
+   - 手机打开 https://<本机IP>:9443/     ：自动给客户端，这一点与 Linux 一致
+   - Linux 包里 / 直接就是客户端、控制台在 /console；Windows 包客户端在 /app
+   - 本机浏览器通常扫不到本机自己发出的 BLE 广播，所以本机客户端用来连
+     “另一台”设备；在本机给自己发消息请用 /console
+
 二、手机 / 平板连接
 ------------------
 1. 手机和电脑连同一个 Wi-Fi。这个网络只用于加载网页，消息和文件全部走蓝牙。

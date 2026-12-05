@@ -62,8 +62,13 @@ README = """BlueLink Linux Server（免安装）
 
 3. 启动：
    ./start.sh
-   启动后打开：https://localhost:9443/console
-   手机访问控制台显示的局域网地址（同一 Wi-Fi，仅用于加载页面）。
+   本机入口：
+     https://localhost:9443/         网页客户端（连另一台 BlueLink 设备）
+     https://localhost:9443/console  本机控制台（发文本/文件、看消息）
+   手机访问控制台显示的局域网地址（同一 Wi-Fi，仅用于加载页面），
+   手机打开 / 会自动得到网页客户端。
+   注意：Windows 包与此处不同——Windows 本机 / 是控制台，客户端在 /app。
+   本机浏览器一般扫不到本机自己发出的 BLE 广播，给自己发消息用 /console。
 
 4. 自检：
    ./start.sh --doctor
