@@ -248,7 +248,7 @@ function renderBleConns(list) {
     addr.textContent = c.address;
     const btn = document.createElement('button');
     btn.className = 'btn ghost'; btn.textContent = '断开';
-    btn.onclick = () => disconnectHandle(c.handle);
+    btn.onclick = () => disconnectHandle(c.address);
     el.append(tag, addr, btn);
     box.appendChild(el);
   }
@@ -266,16 +266,16 @@ window.refreshBleConns = async () => {
   }
 };
 
-async function disconnectHandle(handle) {
+async function disconnectHandle(address) {
   if (!confirm('断开这条 BLE 连接？如果是 BlueLink 客户端会掉线。')) return;
   try {
     const r = await fetch('/api/ble/disconnect', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mode: 'handle', handle }),
+      body: JSON.stringify({ mode: 'address', address }),
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
-    toast('已断开 ' + handle, 'ok');
+    toast('已断开 ' + address, 'ok');
     setTimeout(refreshBleConns, 800);
     poll();
   } catch (e) {

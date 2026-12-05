@@ -24,6 +24,7 @@ import asyncio
 import json
 import mimetypes
 import os
+import re
 import socket
 import ssl
 import subprocess
@@ -93,7 +94,7 @@ def _blectl(args: list[str]) -> tuple[bool, str]:
     if not BLECTL.exists():
         return False, "未安装 BLE 连接管理脚本（/usr/local/sbin/bluelink-blectl.sh）"
     try:
-        p = subprocess.run(["sudo", "-n", str(BLECTL), *args],
+        p = subprocess.run([str(BLECTL), *args],
                            capture_output=True, text=True, timeout=8)
         if p.returncode != 0:
             return False, (p.stderr or p.stdout or "").strip() or f"退出码 {p.returncode}"
@@ -110,7 +111,7 @@ def _ble_connections() -> list[dict]:
     for line in out.splitlines()[1:]:  # 跳过表头
         parts = line.split()
         if len(parts) >= 3:
-            rows.append({"handle": parts[0], "address": parts[1],
+            rows.append({"address": parts[0], "handle": parts[1],
                          "bluelink": parts[2] == "1"})
     return rows
 
@@ -784,10 +785,10 @@ def make_http_server(protocol_hub: ProtocolHub, port: int,
                     return self._json(200 if ok else 503,
                                       {"ok": ok, "disconnected": n,
                                        "error": None if ok else out})
-                handle = str(payload.get("handle", "")).strip()
-                if not handle or not handle.isalnum():
-                    return self._json(400, {"ok": False, "error": "缺少合法的 handle"})
-                ok, out = _blectl(["disconnect", handle])
+                address = str(payload.get("address", "") or payload.get("handle", "")).strip()
+                if not address or not re.fullmatch(r"[0-9A-Fa-f:]+", address):
+                    return self._json(400, {"ok": False, "error": "缺少合法的蓝牙地址"})
+                ok, out = _blectl(["disconnect", address])
                 return self._json(200 if ok else 503,
                                   {"ok": ok, "error": None if ok else out})
 

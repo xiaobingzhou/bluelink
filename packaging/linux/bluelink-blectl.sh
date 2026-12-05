@@ -1,26 +1,29 @@
 #!/bin/bash
 # BlueLink BLE 连接管理：列出连接 / 断开指定设备 / 断开所有非 BlueLink 连接。
-# 由 root 运行（sudoers 授权 admin 免密执行），供控制台调用。
+# 用 BlueZ D-Bus 的 Device1.Disconnect（普通用户可调用，无需 root）。
 set -u
 ADAPTER="${BLUELINK_ADAPTER_NAME:-hci0}"
 ACTION="${1:-list}"
 BLUELINK_UUID="7d9f0001-3c4e-4b6a-9f2e-1a2b3c4d5e6f"
 
-# 读取当前 LE 连接，输出 "handle address" 列表
+dev_path() {
+  local addr="$1"
+  echo "/org/bluez/${ADAPTER}/dev_$(echo "$addr" | tr ':' '_')"
+}
+
+# 读取当前 LE 连接，输出 "address handle" 列表
 le_conns() {
-  hcitool -i "$ADAPTER" con 2>/dev/null | awk '/LE /{print $4, $2}'
+  # hcitool 输出："> LE 68:A4:... handle 26 state 1 lm SLAVE" → $3=地址 $5=handle
+  hcitool -i "$ADAPTER" con 2>/dev/null | awk '/LE /{print $3, $5}'
 }
 
 # 判断某地址是否暴露 BlueLink GATT 服务
 is_bluelink() {
-  local addr="$1" dev
-  dev="/org/bluez/hci0/dev_$(echo "$addr" | tr ':' '_')"
-  dbus-send --system --print-reply --dest=org.bluez "$dev" \
-    org.freedesktop.DBus.ObjectManager.GetManagedObjects >/dev/null 2>&1 || true
+  local addr="$1" dev s u
+  dev="$(dev_path "$addr")"
   for s in $(dbus-send --system --print-reply --dest=org.bluez "$dev" \
       org.freedesktop.DBus.Introspectable.Introspect 2>/dev/null \
       | grep -oE 'service[0-9]+'); do
-    local u
     u=$(dbus-send --system --print-reply --dest=org.bluez "$dev/$s" \
         org.freedesktop.DBus.Properties.Get string:org.bluez.GattService1 string:UUID 2>/dev/null \
         | grep -o "$BLUELINK_UUID" | head -1)
@@ -29,39 +32,44 @@ is_bluelink() {
   return 1
 }
 
-disconn_handle() {
-  local handle="$1"
-  # HCI Disconnect: OGF 0x02 OCF 0x0006, handle + reason 0x05
-  hcitool -i "$ADAPTER" cmd 0x02 0x0006 "$handle" 0x05 >/dev/null 2>&1
+disconn_addr() {
+  local addr="$1" dev
+  dev="$(dev_path "$addr")"
+  dbus-send --system --print-reply --dest=org.bluez "$dev" \
+    org.bluez.Device1.Disconnect >/dev/null 2>&1
 }
 
 case "$ACTION" in
   list)
-    echo "handle address bluelink"
-    while read -r h a; do
-      [ -z "$h" ] && continue
+    echo "address handle bluelink"
+    while read -r a h; do
+      [ -z "$a" ] && continue
       if is_bluelink "$a"; then b=1; else b=0; fi
-      echo "$h $a $b"
+      echo "$a $h $b"
     done < <(le_conns)
     ;;
   disconnect)
-    HANDLE="${2:-}"
-    [ -z "$HANDLE" ] && { echo "usage: $0 disconnect <handle>"; exit 1; }
-    disconn_handle "$HANDLE"
+    ADDR="${2:-}"
+    if [ -z "$ADDR" ]; then echo "usage: $0 disconnect <address>"; exit 1; fi
+    # 兼容旧调用：传进 handle 数字时，按 handle 反查地址
+    if [[ "$ADDR" =~ ^[0-9]+$ ]]; then
+      ADDR=$(le_conns | awk -v h="$ADDR" '$2==h{print $1; exit}')
+    fi
+    [ -z "$ADDR" ] && { echo "未找到该 handle 对应的连接"; exit 1; }
+    disconn_addr "$ADDR"
     ;;
   disconnect-foreign)
-    # 断开所有非 BlueLink 的 LE 连接（保留 BlueLink 客户端）
     n=0
-    while read -r h a; do
-      [ -z "$h" ] && continue
+    while read -r a h; do
+      [ -z "$a" ] && continue
       if ! is_bluelink "$a"; then
-        disconn_handle "$h" && n=$((n+1))
+        disconn_addr "$a" && n=$((n+1))
       fi
     done < <(le_conns)
     echo "disconnected=$n"
     ;;
   *)
-    echo "usage: $0 {list|disconnect <handle>|disconnect-foreign}"
+    echo "usage: $0 {list|disconnect <address|handle>|disconnect-foreign}"
     exit 1
     ;;
 esac
