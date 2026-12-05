@@ -30,6 +30,10 @@ from dbus_fast.aio import MessageBus  # noqa: E402
 from dbus_fast.service import ServiceInterface, dbus_method  # noqa: E402
 
 ADAPTER = "/org/bluez/hci0"
+SERVER_PY = Path(os.environ.get(
+    "BLUELINK_SERVER_PY", str(REPO / "server" / "linux" / "server.py")
+))
+SERVER_PYTHON = os.environ.get("BLUELINK_PYTHON", sys.executable)
 
 
 class FakeGattManager(ServiceInterface):
@@ -90,7 +94,7 @@ async def main() -> int:
     env["BLUELINK_ADAPTER"] = ADAPTER
     log = log_path.open("wb")
     proc = subprocess.Popen(
-        [sys.executable, str(REPO / "server" / "linux" / "server.py")],
+        [SERVER_PYTHON, str(SERVER_PY)],
         stdout=log, stderr=subprocess.STDOUT, env=env,
     )
     try:
