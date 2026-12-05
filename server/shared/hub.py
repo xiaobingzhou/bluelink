@@ -828,6 +828,15 @@ class Hub:
             self._save()
         return found
 
+    def clear_history(self) -> int:
+        """清空控制台消息历史与回执/待转发队列，返回清掉的消息条数。"""
+        count = sum(len(v) for v in self.history.values())
+        self.history.clear()
+        self.receipts.clear()
+        self.incoming.clear()
+        self._save()
+        return count
+
     def delete_transfer(self, transfer_id: str) -> bool:
         removed = False
         for key in [k for k in self.outgoing if k[0] == transfer_id]:

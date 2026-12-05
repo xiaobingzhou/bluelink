@@ -55,6 +55,9 @@
   .guide .meta { font-size:11px;font-family:ui-monospace,Consolas,monospace;word-break:break-all; }
   .guide .meta b { color:var(--text);font-weight:500; }
 
+  .msgtoolbar { display:flex;align-items:center;justify-content:space-between;
+    padding:7px 20px;background:var(--surface);border-bottom:1px solid var(--border);
+    font-size:11px;color:var(--dim);flex-shrink:0; }
   .blemgr { padding:9px 20px; background:rgba(245,158,11,.10);
     border-bottom:1px solid rgba(245,158,11,.35); flex-shrink:0; font-size:12px; }
   .blemgr[hidden] { display:none; }
@@ -180,6 +183,11 @@
   </div>
 </div>
 
+<div class="msgtoolbar">
+  <span>消息记录</span>
+  <button class="btn ghost" onclick="clearMessages()" id="clearMsgBtn">🗑 清除消息</button>
+</div>
+
 <div class="messages" id="messages">
   <div class="empty" id="empty">
     <div class="big">📭</div>
@@ -282,6 +290,26 @@ async function disconnectHandle(address) {
     toast('断开失败：' + e.message, 'err');
   }
 }
+
+window.clearMessages = async () => {
+  if (!confirm('清除所有消息记录？手机端的历史也会一并清除（传输中的文件不受影响）。')) return;
+  const btn = $('clearMsgBtn');
+  btn.disabled = true;
+  try {
+    const r = await fetch('/api/messages/clear', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+    toast('已清除 ' + (j.cleared || 0) + ' 条消息', 'ok');
+    lastKey = '';
+    poll();
+  } catch (e) {
+    toast('清除失败：' + e.message, 'err');
+  } finally {
+    btn.disabled = false;
+  }
+};
 
 window.disconnectForeign = async () => {
   if (!confirm('断开所有非 BlueLink 的 BLE 连接？BlueLink 客户端会保留。')) return;

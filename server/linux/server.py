@@ -724,7 +724,7 @@ def make_http_server(protocol_hub: ProtocolHub, port: int,
             path = urlparse(self.path).path
             routes = ("/send", "/upload", "/api/reveal",
                       "/api/outbox/delete", "/api/outbox/redeliver",
-                      "/api/ble/disconnect")
+                      "/api/ble/disconnect", "/api/messages/clear")
             if path not in routes:
                 return self._json(404, {"ok": False, "error": "not found"})
             if not self._api_ok():
@@ -767,6 +767,10 @@ def make_http_server(protocol_hub: ProtocolHub, port: int,
                 if not protocol_hub.delete_transfer(str(payload.get("blob_id", ""))):
                     return self._json(404, {"ok": False, "error": "文件不在队列中"})
                 return self._json(200, {"ok": True})
+
+            if path == "/api/messages/clear":
+                n = protocol_hub.clear_history()
+                return self._json(200, {"ok": True, "cleared": n})
 
             if path == "/api/ble/disconnect":
                 payload = self._read_json(length)
