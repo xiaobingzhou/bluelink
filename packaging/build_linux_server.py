@@ -1,16 +1,22 @@
 #!/usr/bin/env python3
-"""Build a portable Linux x64 server package (bundled CPython, no install).
+"""Build a portable Linux server package (bundled CPython, no install).
 
 Run on Linux (or inside Docker):
-    python packaging/build_linux_server.py --tag v0.5.0 \
+    python packaging/build_linux_server.py --tag vX.Y.Z \
         --python-tar build/linux-cache/python-linux.tar.gz \
-        --out build/bluelink-server-v0.5.0-linux-x64.tar.gz
+        --out build/bluelink-server-vX.Y.Z-linux-x64.tar.gz
+
+Wheel platform defaults to the current machine (`manylinux2014_aarch64`
+on aarch64, otherwise `manylinux2014_x86_64`); override with
+`--wheel-platform` when cross-assembling. Package label defaults to
+`x64` / `arm64` via `--arch`.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -30,6 +36,11 @@ SERVER_SHARED = REPO / "server" / "shared"
 WEB_DIST = REPO / "client" / "web" / "dist"
 VIEWER = REPO / "server" / "win" / "viewer.html"
 
+_MACHINE = platform.machine().lower()
+MACHINE = "aarch64" if _MACHINE in ("aarch64", "arm64") else "x86_64"
+DEFAULT_ARCH = "arm64" if MACHINE == "aarch64" else "x64"
+DEFAULT_WHEEL_PLATFORM = f"manylinux2014_{MACHINE}"
+
 START = """#!/bin/sh
 # BlueLink Linux Server - portable launcher (no Python install needed).
 set -eu
@@ -41,11 +52,11 @@ README = """BlueLink Linux Server（免安装）
 ================================
 
 1. 解压：
-   tar -xzf bluelink-server-{tag}-linux-x64.tar.gz
+   tar -xzf bluelink-server-{tag}-linux-{arch}.tar.gz
    cd bluelink_server
 
 2. 前置条件（只依赖系统蓝牙，不需要 Python/Node）：
-   - Linux x86_64
+   - Linux {machine}
    - BlueZ + D-Bus 已安装（Debian/Ubuntu: sudo apt install bluez dbus）
    - 注册 GATT/广播通常需要 root 或 CAP_NET_ADMIN
 
@@ -62,6 +73,7 @@ README = """BlueLink Linux Server（免安装）
    ./start.sh --adapter /org/bluez/hci1
 
 数据目录在 server/linux/（inbox/outbox/certs/state.json）。
+日志在 server/linux/server.log；约 1MB 自动轮转为 server.log.1，最多两个文件。
 文本和文件只走蓝牙；Wi-Fi 只用于加载 PWA/控制台。
 """
 
@@ -80,7 +92,11 @@ def main() -> int:
     parser.add_argument("--python-tar", required=True)
     parser.add_argument("--out", required=True)
     parser.add_argument("--index-url", default="https://pypi.tuna.tsinghua.edu.cn/simple")
-    parser.add_argument("--stage", default=str(BUILD / "stage-linux-server"))
+    parser.add_argument("--stage", default="/tmp/bluelink-server-stage")
+    parser.add_argument("--arch", default=DEFAULT_ARCH, choices=("x64", "arm64"),
+                        help="包名/README 里的架构标签，默认当前机器")
+    parser.add_argument("--wheel-platform", default=DEFAULT_WHEEL_PLATFORM,
+                        help="pip download 的平台标签，默认当前机器")
     args = parser.parse_args()
 
     py_tar = Path(args.python_tar).resolve()
@@ -100,13 +116,13 @@ def main() -> int:
     (stage / "python").rename(root / "runtime")
     runtime = root / "runtime"
 
-    log("安装 Linux 依赖（强制 manylinux2014 / glibc 2.17 兼容轮子）")
+    log(f"安装 Linux 依赖（{args.wheel_platform} / glibc 2.17 兼容轮子）")
     wheels = Path("/tmp/bluelink-linux-wheels")
     shutil.rmtree(wheels, ignore_errors=True)
     wheels.mkdir(parents=True)
     run([str(runtime / "bin" / "python3"), "-m", "pip", "download",
          "--no-cache-dir", "--disable-pip-version-check",
-         "--only-binary=:all:", "--platform", "manylinux2014_x86_64",
+         "--only-binary=:all:", "--platform", args.wheel_platform,
          "--python-version", "3.12", "--implementation", "cp",
          "--abi", "cp312", "--abi", "abi3", "--abi", "none",
          "--index-url", args.index_url,
@@ -135,7 +151,11 @@ def main() -> int:
 
     (root / "start.sh").write_text(START, encoding="utf-8")
     os.chmod(root / "start.sh", 0o755)
-    (root / "README.txt").write_text(README.format(tag=args.tag), encoding="utf-8")
+    (root / "README.txt").write_text(
+        README.format(tag=args.tag, arch=args.arch,
+                      machine="aarch64" if args.arch == "arm64" else "x86_64"),
+        encoding="utf-8",
+    )
     (root / "VERSION.txt").write_text(
         f"BlueLink Linux Server {args.tag}\n"
         f"built {datetime.now(timezone.utc):%Y-%m-%d %H:%M:%S UTC}\n",

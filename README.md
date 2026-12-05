@@ -9,6 +9,10 @@ Win / Linux / Android 手机 / Android 平板四台设备，只用蓝牙互通�
 
 手机用任意网络打开该地址即可（首次加载后 PWA 离线可用），数据全程走蓝牙。
 
+PWA 和控制台底部都提供「GitHub 项目 / GitHub Pages 网页版」入口，放在发送区下方，避免打断连接和发送主流程。
+
+如果安装到桌面后仍显示旧的 BlueLink 图标，卸载应用/清除站点数据后重新安装即可（浏览器会缓存安装时的图标）。
+
 ## 下载即用（Windows 中心）
 
 从 [Releases](https://github.com/xiaobingzhou/bluelink/releases/latest) 下载
@@ -47,7 +51,7 @@ tar -xzf bluelink-client-<版本>-linux-x64.tar.gz
 cd bluelink_client && ./start.sh
 ```
 
-目前 Linux 只提供 x86_64；ARM64（麒麟/飞腾）暂未打包。
+Release 目前只提供 x86_64；源码已支持 ARM64（aarch64）构建，并已在 QEMU 模拟环境验证打包、Tk 和假 BlueZ 闭环，ARM64 发布资产待后续版本。
 
 ### Windows GUI 客户端（免证书）
 
@@ -112,7 +116,7 @@ BLE 单适配器无法自连，所以本机不走 Web Bluetooth，改走同端�
 | `server/shared/` | v2 服务端中枢 `hub.py`（身份/名册/队列/回执/作业/历史） | ✅ |
 | `server/win/` | Win Server（WinRT GATT + HTTPS + SPP） | ✅ 已跑通 |
 | `server/linux/` | Linux Server（BlueZ GATT + HTTPS + inbox/outbox） | ✅ 假 D-Bus 通过；⚠️ 真实适配器待测 |
-| `client/` | GUI 客户端核心 + WinRT/BlueZ 传输层 + tkinter UI | ✅ 模拟通过；⚠️ 真机待测 |
+| `client/` | GUI 客户端核心 + WinRT/BlueZ 传输层 + tkinter UI | ✅ Windows 真机 BLE 通过；Linux 真机待测 |
 | `client/web/` | PWA 网页客户端（Vite + vite-plugin-pwa） | ✅ 构建通过 |
 | `android_app/` | Android SPP 大文件 App 源码 | ⚠️ 未编译（无 SDK） |
 | `packaging/` | build_server.py / build_client.py + 包内模板 | ✅ 构建通过 |
@@ -134,6 +138,9 @@ BLE 单适配器无法自连，所以本机不走 Web Bluetooth，改走同端�
 12. **假 GATT 自测**：`server/win/test_ble_startup.py` 覆盖 WinError 316、预检失败、广播成功、单实例
 13. **Linux 假 BlueZ 自测**：Docker 容器 + 私有 D-Bus + 假 `org.bluez`，验证 v2 HELLO/名册/文本投递、缺少 BlueZ 时中文报错
 14. **多客户端模拟**：`test_v2_hub.py` 内模拟两台设备，验证广播合并、定向投递、离线回放、文件存储转发
+15. **真实手机端到端**：Windows Server + 手机 PWA 的 BLE 发现/连接/文本收发已确认
+16. **ARM64 模拟**：QEMU aarch64 下构建 Server/Client 包，Tk 9.0 与假 BlueZ 闭环通过（未发布资产）
+17. **Windows Client ↔ Windows Server 真机 BLE**：连接、文本/心跳保持、重连验证通过（v0.5.1 修复 WinRT 下行通知后确认）
 
 ## Linux 模拟测试（Docker，不需要真实蓝牙）
 
@@ -143,7 +150,8 @@ docker run --rm bluelink-linux-test
 ```
 
 Docker Desktop 的 Linux 虚拟机没有蓝牙硬件，测的是我们这一侧的 D-Bus 接口和协议闭环；
-真实 BlueZ 适配器、手机连接和文件传输仍需 Linux 实机。详见 `server/linux/README.md`。
+Linux 真实 BlueZ 适配器的手机连接和文件传输仍需 Linux 实机。详见 `server/linux/README.md`。
+ARM64 可用 `--platform linux/arm64` 的 QEMU 容器构建并做 Tk/假 BlueZ 验证，但真实蓝牙仍需 aarch64 实机。
 
 ## 从源码运行（Windows 中心，开发用）
 
@@ -223,10 +231,12 @@ iPhone/iPad 需用 Bluefy；Linux Chrome 需先在 `chrome://flags/#enable-web-b
 - 不支持 Web Bluetooth 的浏览器点连接才抛 TypeError；现在打开页面即提示并禁用连接
 - BLE 广播启动失败（WinError 316/适配器不支持外设角色）会让中心直接退出；现在预检 + 重试 + 降级，控制台显示原因
 - 重复双击会启动第二个中心抢广播；现在单实例互斥，提示先关闭旧窗口/残留 `python.exe`
+- Windows Client 特征查找误用了带 cache-mode 的 `get_characteristics_async`，连接报 `'UUID' object cannot be interpreted as an integer`；改用 `get_characteristics_for_uuid_async`
+- Windows Client 下行通知误取 `GattValueChangedEventArgs.value`（实际只有 `characteristic_value`），所有通知静默失败，表现为连上后约 10 秒心跳超时；已修正并加回归测试
 
 ## 真机验证清单（发布门槛）
 
-1. 启动中心：发布包双击 `start.bat`，或源码 `cd center && uv run python server.py`；
+1. 启动中心：发布包双击 `start.bat`，或源码 `cd server/win && uv run python server.py`；
    日志出现 BLE 广播与 `https://localhost:9443/console`
 2. 本机打开 `https://localhost:9443/console`，信任证书；确认显示「BLE 广播中 · 在线 0 台」和手机地址
 3. 手机 Chrome 打开控制台显示的地址 → 信任自签证书 → 「连接中心」选择电脑；控制台变为「在线 1 台」
@@ -243,13 +253,19 @@ iPhone/iPad 需用 Bluefy；Linux Chrome 需先在 `chrome://flags/#enable-web-b
 
 | 项 | 原因 |
 |---|---|
-| 手机实际连接测试 | 本机无 Android 设备；原生蓝牙选择器无法自动化 |
+| Linux/UOS 真机端到端 | Windows Server + 手机已确认；Linux/UOS 的真实 BlueZ、手机连接、文件传输仍需实机 |
 | Android App 编译 | 本机无 Android SDK |
-| Linux 真实适配器联调 | 已用 Docker 假 `org.bluez` 验证 D-Bus/GATT/协议回环；真实 BlueZ、手机连接、文件传输仍需 Linux 实机 |
 | SPP 实测 | 需适配器支持 RFCOMM 监听（部分 Win 蓝牙不支持） |
+
+## 日志与排查
+
+- Windows Server：`server\server.log`；Windows/Linux Client：`client\client.log`；Linux Server：`server/linux/server.log`。
+- 单个日志约 1MB 封顶，写满后转存为 `.1`，每个程序最多保留两个文件（约 2MB）。
+- 日志只记录连接、状态、投递和错误，不写聊天正文或文件内容；排查问题先看这里。
 
 ## 文档
 
 - 技术规格与实施计划：`docs/tech-spec.md`
 - 协议冻结版：`docs/protocol.md`
-- 开发交接（2026-12-03，v0.4.2 之后）：`docs/handoff-2026-12-03.md`
+- 开发交接（持续更新）：`docs/handoff.md`
+- UOS 真机验证交接：`docs/handoff-uos-2026-12-04.md`

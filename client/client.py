@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+import traceback
 import uuid
 from pathlib import Path
 
@@ -28,6 +29,9 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT.parent / "shared"))
 
 from ui_tk import run  # noqa: E402
+from logutil import append_log  # noqa: E402
+
+CLIENT_LOG = ROOT / "client.log"
 
 
 def save_config(cfg: dict) -> None:
@@ -107,10 +111,18 @@ def doctor(cfg: dict) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    append_log(CLIENT_LOG, f"启动: {' '.join(sys.argv)}")
     cfg = load_config()
     if "--doctor" in argv:
-        return doctor(cfg)
-    run(cfg)
+        code = doctor(cfg)
+        append_log(CLIENT_LOG, f"doctor 退出码: {code}")
+        return code
+    try:
+        run(cfg)
+    except Exception:
+        append_log(CLIENT_LOG, "未捕获异常:\n" + traceback.format_exc())
+        raise
+    append_log(CLIENT_LOG, "客户端退出")
     return 0
 
 

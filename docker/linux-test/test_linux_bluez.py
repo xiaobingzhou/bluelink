@@ -10,6 +10,11 @@
 运行（容器内）：
     dbus-run-session -- python docker/linux-test/test_linux_bluez.py
 
+测试发布包（不是仓库源码）：
+    BLUELINK_SERVER_PY=/path/bluelink_server/server/linux/server.py \
+    BLUELINK_PYTHON=/path/bluelink_server/runtime/bin/python3 \
+    dbus-run-session -- python docker/linux-test/test_linux_bluez.py
+
 单独构建：
     docker build -f docker/linux-test/Dockerfile -t bluelink-linux-test .
     docker run --rm bluelink-linux-test
@@ -30,6 +35,12 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "shared"))
 sys.path.insert(0, str(REPO / "server" / "shared"))
 sys.path.insert(0, str(REPO / "server" / "linux"))
+
+# 默认测仓库源码；设置这两个变量可测发布包里的 server.py 与自带运行时。
+SERVER_PY = Path(os.environ.get(
+    "BLUELINK_SERVER_PY", str(REPO / "server" / "linux" / "server.py")
+))
+SERVER_PYTHON = os.environ.get("BLUELINK_PYTHON", sys.executable)
 
 from frame import HEADER, encode as frame_encode  # noqa: E402
 from protocol import (  # noqa: E402
@@ -119,7 +130,7 @@ def start_server(log_path: Path) -> subprocess.Popen:
     env["BLUELINK_ADAPTER"] = ADAPTER
     log = log_path.open("wb")
     return subprocess.Popen(
-        [sys.executable, str(REPO / "server" / "linux" / "server.py")],
+        [SERVER_PYTHON, str(SERVER_PY)],
         stdout=log, stderr=subprocess.STDOUT, env=env,
     )
 
@@ -300,7 +311,7 @@ async def test_missing_bluez():
         out = Path(fh.name)
     try:
         proc = subprocess.run(
-            [sys.executable, str(REPO / "server" / "linux" / "server.py")],
+            [SERVER_PYTHON, str(SERVER_PY)],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, timeout=15,
         )
         text = proc.stdout.decode("utf-8", errors="replace")

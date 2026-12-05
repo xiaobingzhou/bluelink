@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from pathlib import Path
 from typing import Callable
 
 from winrt.windows.devices.bluetooth import BluetoothLEDevice
@@ -26,6 +27,9 @@ from winrt.windows.storage.streams import DataWriter
 from protocol import (
     DOWNLINK_UUID, SERVICE_UUID, UPLINK_UUID, parse_short_name,
 )
+from logutil import append_log
+
+CLIENT_LOG = Path(__file__).parent / "client.log"
 
 SERVICE_UUID_TEXT = str(SERVICE_UUID).lower()
 SERVICE_UUID_LE = SERVICE_UUID.bytes_le
@@ -132,6 +136,14 @@ def to_buffer(data: bytes):
     return writer.detach_buffer()
 
 
+def value_bytes(args) -> bytes:
+    """WinRT 的 GattValueChangedEventArgs 属性是 characteristic_value。"""
+    value = getattr(args, "characteristic_value", None)
+    if value is None:
+        value = getattr(args, "value", None)
+    return bytes(value) if value is not None else b""
+
+
 class WinRTTransport:
     def __init__(self) -> None:
         self._device = None
@@ -139,6 +151,8 @@ class WinRTTransport:
         self._downlink = None
         self._callback: Callable[[bytes], None] | None = None
         self._connected = False
+        self._value_handler = None
+        self._value_token = None
 
     @property
     def connected(self) -> bool:
@@ -165,7 +179,7 @@ class WinRTTransport:
             raise ConnectionError("未找到 BlueLink 服务")
 
         async def characteristic(uuid):
-            result = await service.get_characteristics_async(uuid)
+            result = await service.get_characteristics_for_uuid_async(uuid)
             if result.status != GattCommunicationStatus.SUCCESS or not result.characteristics:
                 raise ConnectionError(f"未找到特征 {uuid}")
             return result.characteristics[0]
@@ -174,12 +188,15 @@ class WinRTTransport:
         self._downlink = await characteristic(DOWNLINK_UUID)
 
         def on_value_changed(sender, args):
-            value = args.value
-            data = bytes(value) if value is not None else b""
-            if self._callback and data:
-                self._callback(data)
+            try:
+                data = value_bytes(args)
+                if self._callback and data:
+                    self._callback(data)
+            except Exception as exc:
+                append_log(CLIENT_LOG, f"通知处理失败: {exc!r}")
 
-        self._downlink.add_value_changed(on_value_changed)
+        self._value_handler = on_value_changed
+        self._value_token = self._downlink.add_value_changed(on_value_changed)
         config = GattClientCharacteristicConfigurationDescriptorValue.NOTIFY
         configure = getattr(
             self._downlink,
@@ -200,6 +217,13 @@ class WinRTTransport:
 
     async def disconnect(self) -> None:
         self._connected = False
+        if self._downlink is not None and self._value_token is not None:
+            try:
+                self._downlink.remove_value_changed(self._value_token)
+            except Exception:
+                pass
+        self._value_handler = None
+        self._value_token = None
         if self._device is not None:
             try:
                 self._device.close()

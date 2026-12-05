@@ -384,7 +384,7 @@ export class BleClient {
 
   sendHello() {
     return this.send({ type: MSG.HELLO, data: {
-      app_ver: '0.5.0', client_id: this.devId, name: this.name,
+      app_ver: '0.5.1', client_id: this.devId, name: this.name,
       caps: CAPS, token: this.token,
       resume: { transfers: Array.from(this.incoming.keys()) },
     } });

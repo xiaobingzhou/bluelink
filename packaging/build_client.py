@@ -11,8 +11,8 @@
 不需要证书，不需要 cryptography，不需要管理员权限。
 
 用法（仓库根目录）：
-    python packaging/build_client.py --tag v0.4.3 \
-      --out build/bluelink-client-v0.4.3-windows-x64.zip \
+    python packaging/build_client.py --tag vX.Y.Z \
+      --out build/bluelink-client-vX.Y.Z-windows-x64.zip \
       --index-url https://pypi.tuna.tsinghua.edu.cn/simple
 """
 
@@ -42,7 +42,7 @@ BUILD = REPO / "build"
 CLIENT_FILES = (
     "client.py", "core.py", "transport_winrt.py", "transport_bluez.py", "ui_tk.py",
 )
-SHARED_FILES = ("protocol.py", "frame.py", "models.py")
+SHARED_FILES = ("protocol.py", "frame.py", "models.py", "logutil.py")
 
 EMBED_URLS = (
     "https://registry.npmmirror.com/-/binary/python/{ver}/python-{ver}-embed-amd64.zip",
@@ -184,6 +184,7 @@ def check_package(root: Path) -> None:
         "start.bat", "README.txt", "VERSION.txt",
         "runtime/python.exe", "runtime/_tkinter.pyd", "runtime/tcl/tcl8.6",
         "client/client.py", "client/core.py", "shared/protocol.py",
+        "shared/logutil.py",
     )
     missing = [name for name in required if not (root / name).exists()]
     if missing:
@@ -229,7 +230,7 @@ def make_zip(package_root: Path, out: Path) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="组装 BlueLink Windows GUI 客户端包")
-    parser.add_argument("--tag", default="dev", help="版本号，例如 v0.4.3")
+    parser.add_argument("--tag", default="dev", help="版本号，例如 vX.Y.Z")
     parser.add_argument("--out", help="输出 zip 路径")
     parser.add_argument("--python-version", default="3.12.10", help="CPython 版本")
     parser.add_argument("--index-url", help="pip 索引")

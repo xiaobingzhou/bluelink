@@ -53,6 +53,7 @@ from protocol import (  # noqa: E402
     AUTH_OPEN, AUTH_TOKEN, BLE_FILE_LIMIT, short_name,
 )
 from guide import qr_svg  # noqa: E402
+from logutil import append_log  # noqa: E402
 
 MSG = SimpleNamespace(**MSG_DICT)
 
@@ -95,13 +96,7 @@ LOCAL_IPS: set[str] = {"127.0.0.1", "localhost", "::1"}
 
 
 def log(msg: str):
-    line = f"{datetime.now():%H:%M:%S} {msg}"
-    print(line, flush=True)
-    try:
-        with LOG.open("a", encoding="utf-8") as f:
-            f.write(line + "\n")
-    except OSError:
-        pass
+    print(append_log(LOG, msg), flush=True)
 
 
 def local_ipv4s() -> list[str]:
@@ -776,11 +771,12 @@ def make_http_server(protocol_hub: ProtocolHub, port: int,
 
 
 async def main(args) -> int:
-    LOG.write_text("", encoding="utf-8")
     lock = acquire_single_instance()
     if lock is None:
         log("已有一个 BlueLink 服务端在运行，退出。")
         return 1
+    log("===== 启动 =====")
+    log(f"日志文件: {LOG}")
 
     log("Linux 服务端启动（BlueZ D-Bus + v2 中枢）")
     log(f"适配器={args.adapter} 服务 UUID={SERVICE_UUID}")
