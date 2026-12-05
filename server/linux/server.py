@@ -705,6 +705,9 @@ def make_http_server(protocol_hub: ProtocolHub, port: int,
                 except Exception:
                     return self._json(400, {"ok": False, "error": "JSON 格式错误"})
                 text = str(payload.get("text", ""))
+                if not text and isinstance(payload.get("data"), dict):
+                    # 新版控制台发送 {"type":"text","data":{"text":...}}
+                    text = str(payload["data"].get("text", ""))
                 dst = str(payload.get("dst") or "*")
                 try:
                     fut = asyncio.run_coroutine_threadsafe(
