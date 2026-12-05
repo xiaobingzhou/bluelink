@@ -653,7 +653,7 @@ def make_http_server(protocol_hub: ProtocolHub, port: int,
                     fut = asyncio.run_coroutine_threadsafe(protocol_hub.snapshot(), loop)
                     snap = fut.result(timeout=2)
                     snap.update({
-                        "advertising": info.get("ble_status") == "ok",
+                        "advertising": info.get("ble_status") in ("ok", "external"),
                         "ble_error": info.get("ble_error") or None,
                         "port": port,
                         "tls": True,
@@ -876,19 +876,28 @@ async def main(args) -> int:
         )
         log("GATT 服务已注册")
         ble_error = ""
-        try:
-            await register_advertisement(bus, args.adapter)
-            log("BLE 广播已启动")
-        except Exception as exc:
-            ble_error = str(exc)
-            log("BLE 广播未启动：")
-            for line in ble_error.splitlines():
-                log(f"  {line}")
-            log(f"适配器状态：{await describe_adapter(bus, args.adapter)}")
-            log("可尝试：sudo systemctl restart bluetooth；"
-                "sudo rfkill unblock bluetooth；sudo hciconfig <hciX> reset")
-            log("中心继续运行：本机控制台可用，手机暂时无法连接。")
-        server_info["ble_status"] = "failed" if ble_error else "ok"
+        if os.environ.get("BLUELINK_NO_ADVERTISE") == "1":
+            # 某些 Realtek 适配器 + 老内核的 extended advertising 有 bug：
+            # BlueZ 用 instance 1 作为 handle 会拿到 Unknown Advertising Identifier。
+            # 此时广播由外部用 handle 0 配置，这里只注册 GATT/HTTPS。
+            log("跳过 BlueZ 广播注册（BLUELINK_NO_ADVERTISE=1，广播由外部配置）")
+        else:
+            try:
+                await register_advertisement(bus, args.adapter)
+                log("BLE 广播已启动")
+            except Exception as exc:
+                ble_error = str(exc)
+                log("BLE 广播未启动：")
+                for line in ble_error.splitlines():
+                    log(f"  {line}")
+                log(f"适配器状态：{await describe_adapter(bus, args.adapter)}")
+                log("可尝试：sudo systemctl restart bluetooth；"
+                    "sudo rfkill unblock bluetooth；sudo hciconfig <hciX> reset")
+                log("中心继续运行：本机控制台可用，手机暂时无法连接。")
+        if os.environ.get("BLUELINK_NO_ADVERTISE") == "1":
+            server_info["ble_status"] = "external"
+        else:
+            server_info["ble_status"] = "failed" if ble_error else "ok"
         server_info["ble_error"] = ble_error
 
         cert, key = ensure_certs()
