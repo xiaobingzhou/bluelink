@@ -121,26 +121,44 @@ jobs:
         working-directory: client/web
         run: npm run build
 
-      - name: Download portable CPython
+      - name: Download portable CPython (x64 + arm64)
         run: |
-          curl -fL --retry 3 -o /tmp/python-linux.tar.gz \
+          curl -fL --retry 3 -o /tmp/python-linux-x64.tar.gz \
             "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16+20261201-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
+          curl -fL --retry 3 -o /tmp/python-linux-arm64.tar.gz \
+            "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16+20261201-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz"
 
-      - name: Build Linux server package
+      - name: Build Linux packages (x64)
         run: |
           python packaging/build_linux_server.py \
             --tag "$TAG" \
-            --python-tar /tmp/python-linux.tar.gz \
-            --stage /tmp/stage-server \
+            --python-tar /tmp/python-linux-x64.tar.gz \
+            --stage /tmp/stage-server-x64 \
             --out "bluelink-server-${TAG}-linux-x64.tar.gz"
-
-      - name: Build Linux client package
-        run: |
           python packaging/build_linux_client.py \
             --tag "$TAG" \
-            --python-tar /tmp/python-linux.tar.gz \
-            --stage /tmp/stage-client \
+            --python-tar /tmp/python-linux-x64.tar.gz \
+            --stage /tmp/stage-client-x64 \
             --out "bluelink-client-${TAG}-linux-x64.tar.gz"
+
+      # ubuntu-latest 是 x86_64，arm64 用 --pip-python 交叉构建：
+      # 本机 Python 下载 aarch64 wheel 并装进 runtime 的 site-packages。
+      - name: Build Linux packages (arm64, cross-compiled)
+        run: |
+          python packaging/build_linux_server.py \
+            --tag "$TAG" \
+            --python-tar /tmp/python-linux-arm64.tar.gz \
+            --arch arm64 --wheel-platform manylinux2014_aarch64 \
+            --pip-python "$(command -v python3)" \
+            --stage /tmp/stage-server-arm64 \
+            --out "bluelink-server-${TAG}-linux-arm64.tar.gz"
+          python packaging/build_linux_client.py \
+            --tag "$TAG" \
+            --python-tar /tmp/python-linux-arm64.tar.gz \
+            --arch arm64 --wheel-platform manylinux2014_aarch64 \
+            --pip-python "$(command -v python3)" \
+            --stage /tmp/stage-client-arm64 \
+            --out "bluelink-client-${TAG}-linux-arm64.tar.gz"
 
       - name: Upload Linux assets
         env:
@@ -149,4 +167,6 @@ jobs:
           gh release upload "$TAG" \
             "bluelink-server-${TAG}-linux-x64.tar.gz" \
             "bluelink-client-${TAG}-linux-x64.tar.gz" \
+            "bluelink-server-${TAG}-linux-arm64.tar.gz" \
+            "bluelink-client-${TAG}-linux-arm64.tar.gz" \
             --clobber

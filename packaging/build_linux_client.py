@@ -92,6 +92,9 @@ def main() -> int:
                         help="包名/README 里的架构标签，默认当前机器")
     parser.add_argument("--wheel-platform", default=DEFAULT_WHEEL_PLATFORM,
                         help="pip download 的平台标签，默认当前机器")
+    parser.add_argument("--pip-python", default="",
+                        help="交叉构建时用于 pip download/install 的本机 Python；"
+                             "默认用包内 runtime 的 python3（需能在本机执行）")
     args = parser.parse_args()
 
     py_tar = Path(args.python_tar).resolve()
@@ -113,17 +116,31 @@ def main() -> int:
     wheels = Path("/tmp/bluelink-client-wheels")
     shutil.rmtree(wheels, ignore_errors=True)
     wheels.mkdir(parents=True)
-    run([str(runtime / "bin" / "python3"), "-m", "pip", "download",
+    # 交叉构建（如 x86_64 上打 arm64 包）时，runtime 里的 Python 无法在本机执行，
+    # 用 --pip-python 指定的本机 Python 下载 wheel，再 --target 装进 runtime 的 site-packages。
+    pip_python = args.pip_python or str(runtime / "bin" / "python3")
+    cross = bool(args.pip_python)
+    site_packages = runtime / "lib" / "python3.12" / "site-packages"
+    run([pip_python, "-m", "pip", "download",
          "--no-cache-dir", "--disable-pip-version-check",
          "--only-binary=:all:", "--platform", args.wheel_platform,
          "--python-version", "3.12", "--implementation", "cp",
          "--abi", "cp312", "--abi", "abi3", "--abi", "none",
          "--index-url", args.index_url,
          "-d", str(wheels), "-r", str(CLIENT / "requirements-linux.txt")])
-    run([str(runtime / "bin" / "python3"), "-m", "pip", "install",
-         "--no-cache-dir", "--disable-pip-version-check",
-         "--no-index", "--find-links", str(wheels),
-         "-r", str(CLIENT / "requirements-linux.txt")])
+    install_cmd = [pip_python, "-m", "pip", "install",
+                   "--no-cache-dir", "--disable-pip-version-check",
+                   "--no-index", "--find-links", str(wheels)]
+    if cross:
+        # pip 会按本机平台过滤 wheel；交叉安装时必须显式指定目标平台/ABI。
+        install_cmd += ["--target", str(site_packages),
+                        "--only-binary=:all:",
+                        "--platform", args.wheel_platform,
+                        "--python-version", "3.12",
+                        "--implementation", "cp",
+                        "--abi", "cp312", "--abi", "abi3", "--abi", "none"]
+    install_cmd += ["-r", str(CLIENT / "requirements-linux.txt")]
+    run(install_cmd)
 
     log("复制客户端源码")
     client_dir = root / "client"
@@ -153,11 +170,14 @@ def main() -> int:
     shutil.rmtree(root / "client" / "inbox", ignore_errors=True)
     (root / "client" / "config.json").unlink(missing_ok=True)
 
-    log("冒烟：Tk / dbus-fast / ui 导入")
-    run([str(runtime / "bin" / "python3"), "-c",
-         "import tkinter, dbus_fast; print('deps ok', tkinter.TkVersion)"])
-    run([str(runtime / "bin" / "python3"), "-c", "import ui_tk; print('ui ok')"],
-        cwd=root, env={**os.environ, "PYTHONPATH": f"{root}/shared:{root}/client"})
+    if cross:
+        log("冒烟：跳过（交叉构建，runtime 的 Python 无法在本机执行）")
+    else:
+        log("冒烟：Tk / dbus-fast / ui 导入")
+        run([str(runtime / "bin" / "python3"), "-c",
+             "import tkinter, dbus_fast; print('deps ok', tkinter.TkVersion)"])
+        run([str(runtime / "bin" / "python3"), "-c", "import ui_tk; print('ui ok')"],
+            cwd=root, env={**os.environ, "PYTHONPATH": f"{root}/shared:{root}/client"})
 
     out.parent.mkdir(parents=True, exist_ok=True)
     log(f"打包 {out}")
