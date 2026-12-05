@@ -55,6 +55,20 @@
   .guide .meta { font-size:11px;font-family:ui-monospace,Consolas,monospace;word-break:break-all; }
   .guide .meta b { color:var(--text);font-weight:500; }
 
+  .blemgr { padding:9px 20px; background:rgba(245,158,11,.10);
+    border-bottom:1px solid rgba(245,158,11,.35); flex-shrink:0; font-size:12px; }
+  .blemgr[hidden] { display:none; }
+  .blemgr .row { display:flex;align-items:center;gap:8px;flex-wrap:wrap; }
+  .blemgr .t { color:#fcd34d;font-weight:600; }
+  .blemgr .hint { color:var(--dim);font-size:11px; }
+  .blemgr .conns { margin-top:6px;display:flex;flex-wrap:wrap;gap:6px; }
+  .blemgr .c { display:flex;align-items:center;gap:6px;padding:4px 8px;
+    background:var(--surface2);border:1px solid var(--border);border-radius:8px; }
+  .blemgr .c.foreign { border-color:rgba(239,68,68,.5); }
+  .blemgr .c code { font-size:11px;color:var(--text); }
+  .blemgr .c .tag { font-size:10px;padding:1px 5px;border-radius:4px; }
+  .blemgr .c .tag.ok { background:rgba(16,185,129,.2);color:#6ee7b7; }
+  .blemgr .c .tag.bad { background:rgba(239,68,68,.2);color:#fca5a5; }
   .blewarn { background:rgba(239,68,68,.12); border-bottom:1px solid rgba(239,68,68,.45);
     color:#fca5a5; padding:10px 20px; font-size:12px; line-height:1.65;
     white-space:pre-wrap; flex-shrink:0; }
@@ -132,6 +146,17 @@
   </div>
 </header>
 
+<div class="blemgr" id="bleMgr" hidden>
+  <div class="row">
+    <span class="t">BLE 连接</span>
+    <span class="hint">非 BlueLink 的占用连接会挤掉广播，可手动断开</span>
+    <button class="btn ghost" onclick="disconnectForeign()" id="disconnectForeignBtn"
+            style="margin-left:auto">断开全部非 BlueLink</button>
+    <button class="btn ghost" onclick="refreshBleConns()">刷新</button>
+  </div>
+  <div class="conns" id="bleConns"></div>
+</div>
+
 <div class="blewarn" id="bleWarn" hidden></div>
 
 <div class="linkbar" id="linkbar">
@@ -203,6 +228,81 @@ function toast(text, kind) {
   clearTimeout(noticeTimer);
   noticeTimer = setTimeout(() => { el.className = 'notice'; }, 3200);
 }
+
+function renderBleConns(list) {
+  const box = $('bleConns');
+  box.innerHTML = '';
+  if (!list || !list.length) {
+    const s = document.createElement('span');
+    s.className = 'hint'; s.textContent = '当前无 BLE 连接';
+    box.appendChild(s);
+    return;
+  }
+  for (const c of list) {
+    const el = document.createElement('div');
+    el.className = 'c' + (c.bluelink ? '' : ' foreign');
+    const tag = document.createElement('span');
+    tag.className = 'tag ' + (c.bluelink ? 'ok' : 'bad');
+    tag.textContent = c.bluelink ? 'BlueLink' : '其他设备';
+    const addr = document.createElement('code');
+    addr.textContent = c.address;
+    const btn = document.createElement('button');
+    btn.className = 'btn ghost'; btn.textContent = '断开';
+    btn.onclick = () => disconnectHandle(c.handle);
+    el.append(tag, addr, btn);
+    box.appendChild(el);
+  }
+}
+
+window.refreshBleConns = async () => {
+  try {
+    const r = await fetch('/api/ble/connections', { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+    $('bleMgr').hidden = false;
+    renderBleConns(j.connections || []);
+  } catch (e) {
+    $('bleMgr').hidden = true;
+  }
+};
+
+async function disconnectHandle(handle) {
+  if (!confirm('断开这条 BLE 连接？如果是 BlueLink 客户端会掉线。')) return;
+  try {
+    const r = await fetch('/api/ble/disconnect', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'handle', handle }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+    toast('已断开 ' + handle, 'ok');
+    setTimeout(refreshBleConns, 800);
+    poll();
+  } catch (e) {
+    toast('断开失败：' + e.message, 'err');
+  }
+}
+
+window.disconnectForeign = async () => {
+  if (!confirm('断开所有非 BlueLink 的 BLE 连接？BlueLink 客户端会保留。')) return;
+  const btn = $('disconnectForeignBtn');
+  btn.disabled = true;
+  try {
+    const r = await fetch('/api/ble/disconnect', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'foreign' }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+    toast('已断开 ' + (j.disconnected || 0) + ' 条非 BlueLink 连接', 'ok');
+    setTimeout(refreshBleConns, 800);
+    poll();
+  } catch (e) {
+    toast('断开失败：' + e.message, 'err');
+  } finally {
+    btn.disabled = false;
+  }
+};
 
 function fmtTime(ts) {
   const d = new Date(ts);
@@ -583,6 +683,8 @@ $('text').addEventListener('keydown', (e) => {
 
 poll();
 setInterval(poll, 1500);
+setInterval(refreshBleConns, 5000);
+refreshBleConns();
 </script>
 </body>
 </html>

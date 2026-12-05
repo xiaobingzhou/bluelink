@@ -83,6 +83,37 @@ LOCK = Path(__file__).parent / ".instance.lock"
 CONSOLE = _REPO / "server" / "win" / "viewer.html"
 WEB_DIST = _REPO / "client" / "web" / "dist"
 
+# BLE 连接管理辅助脚本（root 执行，sudoers 授权本机免密调用；
+# 未安装时相关 API 优雅降级为不可用，不影响服务主体）
+BLECTL = Path("/usr/local/sbin/bluelink-blectl.sh")
+
+
+def _blectl(args: list[str]) -> tuple[bool, str]:
+    """调用 root 辅助脚本；返回 (ok, 输出)。"""
+    if not BLECTL.exists():
+        return False, "未安装 BLE 连接管理脚本（/usr/local/sbin/bluelink-blectl.sh）"
+    try:
+        p = subprocess.run(["sudo", "-n", str(BLECTL), *args],
+                           capture_output=True, text=True, timeout=8)
+        if p.returncode != 0:
+            return False, (p.stderr or p.stdout or "").strip() or f"退出码 {p.returncode}"
+        return True, p.stdout.strip()
+    except Exception as exc:
+        return False, str(exc)
+
+
+def _ble_connections() -> list[dict]:
+    ok, out = _blectl(["list"])
+    if not ok:
+        return []
+    rows = []
+    for line in out.splitlines()[1:]:  # 跳过表头
+        parts = line.split()
+        if len(parts) >= 3:
+            rows.append({"handle": parts[0], "address": parts[1],
+                         "bluelink": parts[2] == "1"})
+    return rows
+
 # GATT 对象路径（BlueZ 要求 app 下的对象路径稳定）
 APP_PATH = "/org/bluelink"
 SERVICE_PATH = APP_PATH + "/service0"
@@ -646,6 +677,10 @@ def make_http_server(protocol_hub: ProtocolHub, port: int,
                     return self._svg(qr_svg(url))
                 except Exception as exc:
                     return self._json(503, {"ok": False, "error": f"二维码不可用: {exc}"})
+            if path == "/api/ble/connections":
+                if not self._api_ok():
+                    return self._json(403, {"ok": False, "error": "接口仅限本机访问"})
+                return self._json(200, {"ok": True, "connections": _ble_connections()})
             if path == "/api/messages":
                 if not self._api_ok():
                     return self._json(403, {"ok": False, "error": "接口仅限本机访问"})
@@ -687,7 +722,8 @@ def make_http_server(protocol_hub: ProtocolHub, port: int,
         def do_POST(self):
             path = urlparse(self.path).path
             routes = ("/send", "/upload", "/api/reveal",
-                      "/api/outbox/delete", "/api/outbox/redeliver")
+                      "/api/outbox/delete", "/api/outbox/redeliver",
+                      "/api/ble/disconnect")
             if path not in routes:
                 return self._json(404, {"ok": False, "error": "not found"})
             if not self._api_ok():
@@ -730,6 +766,30 @@ def make_http_server(protocol_hub: ProtocolHub, port: int,
                 if not protocol_hub.delete_transfer(str(payload.get("blob_id", ""))):
                     return self._json(404, {"ok": False, "error": "文件不在队列中"})
                 return self._json(200, {"ok": True})
+
+            if path == "/api/ble/disconnect":
+                payload = self._read_json(length)
+                if payload is None:
+                    return self._json(400, {"ok": False, "error": "JSON 格式错误"})
+                mode = str(payload.get("mode", "handle"))
+                if mode == "foreign":
+                    ok, out = _blectl(["disconnect-foreign"])
+                    n = 0
+                    for line in out.splitlines():
+                        if line.startswith("disconnected="):
+                            try:
+                                n = int(line.split("=", 1)[1])
+                            except ValueError:
+                                pass
+                    return self._json(200 if ok else 503,
+                                      {"ok": ok, "disconnected": n,
+                                       "error": None if ok else out})
+                handle = str(payload.get("handle", "")).strip()
+                if not handle or not handle.isalnum():
+                    return self._json(400, {"ok": False, "error": "缺少合法的 handle"})
+                ok, out = _blectl(["disconnect", handle])
+                return self._json(200 if ok else 503,
+                                  {"ok": ok, "error": None if ok else out})
 
             if path == "/api/outbox/redeliver":
                 payload = self._read_json(length)
