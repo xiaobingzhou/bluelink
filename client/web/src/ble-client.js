@@ -68,6 +68,8 @@ export class BleClient {
     if (e && e.name === 'NotFoundError') return '没有选择设备，已取消连接';
     if (e && e.name === 'SecurityError') return '需要 HTTPS 页面并点击按钮才能连接蓝牙';
     if (e && e.name === 'InvalidStateError') return '手机蓝牙未开启，请先打开蓝牙';
+    if (e && e.name === 'NotSupportedError') return '浏览器未启用蓝牙：点「蓝牙帮助」查看开启方法';
+    if (e && e.name === 'NotAllowedError') return '蓝牙权限被拒绝：请允许浏览器使用「附近的设备」';
     if (/cancell?ed|chooser/i.test(m)) return '已取消选择设备';
     if (/NetworkError|GATT|connection|connect/i.test(m)) return '连接失败，请靠近服务端后再试';
     return m;

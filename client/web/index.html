@@ -104,6 +104,19 @@
     color:var(--text);padding:9px 11px;font-size:14px;font-family:inherit;outline:none; }
   .modal input:focus { border-color:var(--primary); }
   .modal-actions { display:flex;justify-content:flex-end;gap:8px;margin-top:14px; }
+  .btbanner { display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 20px;
+    background:rgba(245,158,11,.12);border-bottom:1px solid rgba(245,158,11,.4);
+    color:#fcd34d;font-size:12px;line-height:1.5;flex-shrink:0; }
+  .btbanner[hidden] { display:none; }
+  .btbanner .btn { margin-left:auto; }
+  .help-card { width:min(540px,100%);max-height:82vh;overflow:auto; }
+  .help-sec { border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:10px; }
+  .help-sec.hi { border-color:var(--primary);background:rgba(99,102,241,.09); }
+  .help-sec h4 { font-size:12.5px;margin-bottom:5px; }
+  .help-sec ol { margin:0 0 0 18px;font-size:11.5px;line-height:1.75;color:var(--dim); }
+  .help-sec code { background:var(--bg);border:1px solid var(--border);border-radius:4px;
+    padding:1px 5px;font-size:10.5px;color:var(--primary2);word-break:break-all; }
+  .help-note { font-size:11.5px;color:var(--warn);line-height:1.65; }
   @media(max-width:600px){ header{padding:11px 14px;} .messages{padding:14px;}
     .input-area{padding:11px 14px calc(13px + env(safe-area-inset-bottom));}
     .devname{max-width:120px;} }
@@ -119,9 +132,15 @@
   <div class="status">
     <span class="dot" id="dot"></span>
     <span class="stxt" id="stxt">未连接</span>
+    <button class="btn ghost" id="btHelpBtn" onclick="openBtHelp()" title="浏览器蓝牙开启方法">蓝牙帮助</button>
     <button class="btn primary" id="cbtn" onclick="doConnect()">连接服务端</button>
   </div>
 </header>
+
+<div class="btbanner" id="btBanner" hidden>
+  <span id="btBannerText"></span>
+  <button class="btn small" onclick="openBtHelp()">查看开启方法</button>
+</div>
 
 <div class="messages" id="messages">
   <div class="empty" id="empty">
@@ -162,6 +181,45 @@
     <span aria-hidden="true">·</span>
     <a href="https://xiaobingzhou.github.io/bluelink/" target="_blank" rel="noopener noreferrer"
        title="https://xiaobingzhou.github.io/bluelink/">GitHub Pages 网页版</a>
+  </div>
+</div>
+
+<div class="modal" id="btHelpModal" hidden>
+  <div class="modal-card help-card" role="dialog" aria-modal="true" aria-labelledby="btHelpTitle">
+    <div class="modal-title" id="btHelpTitle">浏览器蓝牙开启方法</div>
+    <div class="modal-hint">需要支持 Web Bluetooth 的浏览器，并通过 HTTPS 打开本页。按你使用的浏览器操作：</div>
+    <div class="help-sec" data-browser="chromium">
+      <h4>Chrome / Edge / UOS 浏览器（Chromium 内核）</h4>
+      <ol>
+        <li>地址栏输入 <code>chrome://flags/#enable-experimental-web-platform-features</code>（Edge 用 <code>edge://flags/#enable-experimental-web-platform-features</code>）。</li>
+        <li>把该实验特性设为 <b>Enabled</b>，按提示重启浏览器。</li>
+        <li>Linux / UOS 上 Web Bluetooth 默认关闭，必须开这个开关。</li>
+        <li>重启后回到本页，点「连接服务端」。</li>
+      </ol>
+    </div>
+    <div class="help-sec" data-browser="android">
+      <h4>Android Chrome</h4>
+      <ol>
+        <li>打开手机蓝牙，并打开「位置信息」。</li>
+        <li>Chrome 设置 → 网站设置 → 附近的设备 → 允许本站使用。</li>
+        <li>回到本页点「连接服务端」，在弹窗里选择 BlueLink。</li>
+      </ol>
+    </div>
+    <div class="help-sec" data-browser="firefox">
+      <h4>Firefox</h4>
+      <div class="help-note">Firefox 不支持 Web Bluetooth，请改用 Chrome / Edge / UOS 浏览器。</div>
+    </div>
+    <div class="help-sec" data-browser="ios">
+      <h4>iPhone / iPad</h4>
+      <div class="help-note">Safari 不支持 Web Bluetooth。请安装 <b>Bluefy</b> 浏览器，用 Bluefy 打开本页。</div>
+    </div>
+    <div class="help-sec" data-browser="safari">
+      <h4>macOS Safari</h4>
+      <div class="help-note">Safari 对 Web Bluetooth 支持有限，建议改用 Chrome 或 Edge。</div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn primary" onclick="closeBtHelp()">知道了</button>
+    </div>
   </div>
 </div>
 
@@ -330,11 +388,41 @@ client.onTransfer = (event, job) => {
   }
 };
 
+function detectBrowser() {
+  const ua = navigator.userAgent || '';
+  if (/iP(hone|ad|od)/.test(ua)) return 'ios';
+  if (/Android/.test(ua)) return 'android';
+  if (/Firefox\//.test(ua)) return 'firefox';
+  if (/Edg\//.test(ua) || /Chrome\//.test(ua) || /Chromium\//.test(ua)) return 'chromium';
+  if (/Safari\//.test(ua)) return 'safari';
+  return 'chromium';
+}
+
+window.openBtHelp = () => {
+  const b = detectBrowser();
+  document.querySelectorAll('#btHelpModal .help-sec').forEach((el) => {
+    el.classList.toggle('hi', el.dataset.browser === b);
+  });
+  document.getElementById('btHelpModal').hidden = false;
+};
+window.closeBtHelp = () => { document.getElementById('btHelpModal').hidden = true; };
+document.getElementById('btHelpModal').addEventListener('click', (e) => {
+  if (e.target.id === 'btHelpModal') window.closeBtHelp();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') window.closeBtHelp();
+});
+
 if (!(navigator.bluetooth && navigator.bluetooth.requestDevice)) {
   document.getElementById('cbtn').disabled = true;
-  document.getElementById('hint').textContent = window.isSecureContext
-    ? '当前浏览器不支持蓝牙：请用 Android 版 Chrome 打开；iPhone 请用 Bluefy。'
+  const banner = document.getElementById('btBanner');
+  banner.hidden = false;
+  document.getElementById('btBannerText').textContent = window.isSecureContext
+    ? '当前浏览器未启用蓝牙（Web Bluetooth 被禁用或不支持）。'
     : '蓝牙需要 HTTPS 访问本页（当前不是安全连接）。';
+  document.getElementById('hint').textContent = window.isSecureContext
+    ? '点「查看开启方法」按浏览器开启蓝牙。'
+    : '请用 https:// 地址打开本页。';
 }
 
 function rememberDownload(blobId, url, name) {
